@@ -1,6 +1,7 @@
 # Rust
 target/
 **/*.rs.bk
+*.so
 
 # Android / Gradle
 .gradle/
@@ -9,6 +10,7 @@ build/
 **/build/
 local.properties
 **/local.properties
+android/app/src/main/jniLibs/
 *.apk
 *.aab
 *.ap_
