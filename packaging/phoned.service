@@ -1,0 +1,14 @@
+[Unit]
+Description=PhoneBridge companion daemon
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/phoned
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+

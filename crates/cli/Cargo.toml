@@ -9,5 +9,9 @@ name = "phonectl"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
 phonebridge-core = { path = "../core" }
-
+qrcode.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

@@ -1,4 +1,78 @@
-fn main() {
-    println!("phoned placeholder — implemented in Phase 1 Step 1.2");
+//! `phoned` — PhoneBridge Linux background daemon.
+
+mod daemon;
+mod keystore;
+mod store;
+
+use std::{path::PathBuf, sync::Arc};
+
+use anyhow::Result;
+use clap::Parser;
+use phonebridge_core::DeviceIdentity;
+use tracing_subscriber::EnvFilter;
+
+use crate::{daemon::DaemonState, keystore::load_or_create_secret_service_identity, store::DeviceStore};
+
+#[derive(Debug, Parser)]
+#[command(name = "phoned", about = "PhoneBridge background daemon")]
+struct Args {
+    /// Override state directory (default: $XDG_CONFIG_HOME/phonebridge)
+    #[arg(long)]
+    state_dir: Option<PathBuf>,
+
+    /// Override Unix IPC socket path (default: $XDG_RUNTIME_DIR/phonebridge/phoned.sock)
+    #[arg(long)]
+    socket: Option<PathBuf>,
+
+    /// Use an in-memory ephemeral identity instead of Secret Service (testing only)
+    #[arg(long)]
+    ephemeral: bool,
 }
 
+fn default_state_dir() -> PathBuf {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("phonebridge");
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(home).join(".config/phonebridge")
+}
+
+fn default_socket_path() -> PathBuf {
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        if !rt.is_empty() {
+            return PathBuf::from(rt).join("phonebridge/phoned.sock");
+        }
+    }
+    PathBuf::from("/tmp/phonebridge-phoned.sock")
+}
+
+fn local_hostname() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "linux-desktop".into())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("phoned=info".parse()?))
+        .init();
+
+    let args = Args::parse();
+    let state_dir = args.state_dir.unwrap_or_else(default_state_dir);
+    let sock_path = args.socket.unwrap_or_else(default_socket_path);
+
+    let identity = if args.ephemeral {
+        DeviceIdentity::generate()
+    } else {
+        load_or_create_secret_service_identity().await?
+    };
+
+    let store = Arc::new(DeviceStore::open(&state_dir)?);
+    let state = DaemonState::new(identity, local_hostname(), store).await?;
+    state.run(&sock_path).await
+}

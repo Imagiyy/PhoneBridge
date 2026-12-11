@@ -1,6 +1,7 @@
 //! Shared protocol, identity, pairing, and transport abstractions for PhoneBridge.
 
 pub mod identity;
+pub mod ipc;
 pub mod iroh_link;
 pub mod link;
 pub mod pairing;
