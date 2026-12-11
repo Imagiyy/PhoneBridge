@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import hashlib
-import os
 import socket
 import sys
 import threading
@@ -28,9 +27,9 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     return b"".join(chunks)
 
 
-def run_benchmark(fd_num: int, device_path: str) -> None:
-    sock = socket.fromfd(fd_num, socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-    os.close(fd_num)
+def run_benchmark(raw_fd: int, device_path: str) -> None:
+    sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM, fileno=raw_fd)
+    sock.setblocking(True)
     try:
         print(f"[rfcomm] Connected from {device_path}, starting 1 MiB two-way test...", flush=True)
 
@@ -73,8 +72,9 @@ class RfcommProfile(dbus.service.Object):
 
     @dbus.service.method("org.bluez.Profile1", in_signature="oha{sv}", out_signature="")
     def NewConnection(self, device, fd, properties):
-        dup_fd = os.dup(fd.take())
-        threading.Thread(target=run_benchmark, args=(dup_fd, str(device)), daemon=True).start()
+        raw_fd = fd.take()
+        print(f"[rfcomm] NewConnection from {device} (fd={raw_fd})", flush=True)
+        threading.Thread(target=run_benchmark, args=(raw_fd, str(device)), daemon=True).start()
 
     @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
     def RequestDisconnection(self, device):
