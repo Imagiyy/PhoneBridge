@@ -1,0 +1,13 @@
+[package]
+name = "phonebridge-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "phoned"
+path = "src/main.rs"
+
+[dependencies]
+phonebridge-core = { path = "../core" }
+

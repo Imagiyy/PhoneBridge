@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package phonebridge.v1;
+
+// Top-level framed message envelope exchanged over every Link implementation.
+message Envelope {
+  uint32 version = 1;
+  uint64 id = 2;
+  uint64 reply_to = 3;
+
+  oneof body {
+    Ping ping = 10;
+    Pong pong = 11;
+    PairRequest pair_request = 12;
+    PairResponse pair_response = 13;
+    Error error = 14;
+  }
+}
+
+message Ping {
+  int64 timestamp_ms = 1;
+}
+
+message Pong {
+  int64 timestamp_ms = 1;
+  string device_name = 2;
+}
+
+message PairRequest {
+  string device_id = 1;
+  string device_name = 2;
+  DeviceKind device_kind = 3;
+  bytes token = 4;
+  bytes x25519_pub = 5;
+}
+
+message PairResponse {
+  bool accepted = 1;
+  string device_id = 2;
+  string device_name = 3;
+  DeviceKind device_kind = 4;
+  bytes x25519_pub = 5;
+  string reason = 6;
+}
+
+message Error {
+  uint32 code = 1;
+  string message = 2;
+}
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_LINUX = 1;
+  DEVICE_KIND_ANDROID = 2;
+}
+

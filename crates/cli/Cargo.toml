@@ -1,0 +1,13 @@
+[package]
+name = "phonebridge-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "phonectl"
+path = "src/main.rs"
+
+[dependencies]
+phonebridge-core = { path = "../core" }
+
