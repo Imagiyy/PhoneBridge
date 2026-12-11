@@ -2,6 +2,8 @@
 
 mod daemon;
 mod keystore;
+mod mpris;
+mod notifications;
 mod store;
 
 use std::{path::PathBuf, sync::Arc};
@@ -23,6 +25,10 @@ struct Args {
     /// Override Unix IPC socket path (default: $XDG_RUNTIME_DIR/phonebridge/phoned.sock)
     #[arg(long)]
     socket: Option<PathBuf>,
+
+    /// Override received files directory (default: ~/Downloads/PhoneBridge)
+    #[arg(long)]
+    downloads_dir: Option<PathBuf>,
 
     /// Use an in-memory ephemeral identity instead of Secret Service (testing only)
     #[arg(long)]
@@ -48,6 +54,16 @@ fn default_socket_path() -> PathBuf {
     PathBuf::from("/tmp/phonebridge-phoned.sock")
 }
 
+fn default_downloads_dir() -> PathBuf {
+    if let Ok(dl) = std::env::var("XDG_DOWNLOAD_DIR") {
+        if !dl.is_empty() {
+            return PathBuf::from(dl).join("PhoneBridge");
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(home).join("Downloads/PhoneBridge")
+}
+
 fn local_hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
@@ -65,6 +81,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let state_dir = args.state_dir.unwrap_or_else(default_state_dir);
     let sock_path = args.socket.unwrap_or_else(default_socket_path);
+    let downloads_dir = args.downloads_dir.unwrap_or_else(default_downloads_dir);
 
     let identity = if args.ephemeral {
         DeviceIdentity::generate()
@@ -73,6 +90,7 @@ async fn main() -> Result<()> {
     };
 
     let store = Arc::new(DeviceStore::open(&state_dir)?);
-    let state = DaemonState::new(identity, local_hostname(), store).await?;
-    state.run(&sock_path).await
+    let (state, notif_rx) =
+        DaemonState::new(identity, local_hostname(), store, downloads_dir).await?;
+    state.run(&sock_path, notif_rx).await
 }

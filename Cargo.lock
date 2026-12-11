@@ -2672,6 +2672,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "blake3",
  "bytes",
  "hex",
  "iroh",
@@ -2697,9 +2698,12 @@ dependencies = [
  "anyhow",
  "async-trait",
  "clap",
+ "futures-util",
  "iroh",
  "oo7",
  "phonebridge-core",
+ "qrcode",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2707,6 +2711,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zbus",
  "zeroize",
 ]
 
@@ -5293,5 +5298,8 @@ checksum = "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e"
 dependencies = [
  "futures-core",
  "futures-io",
+ "rustix",
+ "socket2",
  "tracing",
+ "windows-sys 0.61.2",
 ]

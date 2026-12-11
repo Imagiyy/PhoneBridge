@@ -32,13 +32,10 @@ enum Commands {
     Status,
     /// Generate a single-use 2-minute QR pairing offer
     Pair,
-    /// List paired devices
+    /// List paired devices and battery status
     Devices,
     /// Ping a paired device over the active Link
-    Ping {
-        /// Optional peer endpoint ID (defaults to the sole active paired device)
-        endpoint_id: Option<String>,
-    },
+    Ping { endpoint_id: Option<String> },
     /// Revoke/unpair a device across every transport
     Unpair { endpoint_id: String },
     /// Enable or disable a per-device capability flag
@@ -47,6 +44,27 @@ enum Commands {
         name: String,
         #[arg(value_parser = ["on", "off"])]
         state: String,
+    },
+    /// Show latest battery levels for paired devices
+    Battery,
+    /// Ring (or stop ringing) the paired phone
+    Find {
+        #[arg(long)]
+        stop: bool,
+        endpoint_id: Option<String>,
+    },
+    /// Send a file with resumable BLAKE3 verification
+    Send {
+        path: PathBuf,
+        endpoint_id: Option<String>,
+    },
+    /// List active and recent file transfers
+    Transfers,
+    /// View or control media playback (status|play|pause|play_pause|next|previous|stop)
+    Media {
+        #[arg(default_value = "status")]
+        action: String,
+        endpoint_id: Option<String>,
     },
 }
 
@@ -92,7 +110,7 @@ fn render_human(resp: IpcResponse) -> Result<()> {
             println!("paired:    {paired_count}");
             println!("connected: {connected_count}");
         }
-        IpcResponse::PairOffer { qr, qr_json } => {
+        IpcResponse::PairOffer { qr, qr_json, .. } => {
             let code = QrCode::new(qr_json.as_bytes())?;
             let rendered = code
                 .render::<unicode::Dense1x2>()
@@ -116,7 +134,20 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                     } else {
                         "offline".into()
                     };
-                    println!("{}  {:?}  {}  [{}]", d.name, d.kind, d.endpoint_id, status);
+                    let batt = d
+                        .battery
+                        .map(|b| {
+                            format!(
+                                " batt={}%{}",
+                                b.level,
+                                if b.charging { "+" } else { "" }
+                            )
+                        })
+                        .unwrap_or_default();
+                    println!(
+                        "{}  {:?}  {}  [{}]{}",
+                        d.name, d.kind, d.endpoint_id, status, batt
+                    );
                 }
             }
         }
@@ -127,6 +158,45 @@ fn render_human(resp: IpcResponse) -> Result<()> {
             link_kind,
         } => {
             println!("pong from {device_name} ({endpoint_id}): rtt={rtt_ms}ms via {link_kind}");
+        }
+        IpcResponse::Transfers { transfers } => {
+            if transfers.is_empty() {
+                println!("No transfers.");
+            } else {
+                for t in transfers {
+                    println!(
+                        "{}  {}  {}  {}/{}  [{}]",
+                        t.transfer_id, t.direction, t.file_name, t.bytes_done, t.total_bytes, t.state
+                    );
+                }
+            }
+        }
+        IpcResponse::Notifications { notifications } => {
+            println!("{} active notification(s)", notifications.len());
+        }
+        IpcResponse::Media { phone, desktop } => {
+            if let Some(p) = phone {
+                println!(
+                    "phone [{}]: {} - {} ({})",
+                    p.player_name,
+                    p.title,
+                    p.artist,
+                    if p.playing { "Playing" } else { "Paused" }
+                );
+            } else {
+                println!("phone: no active media");
+            }
+            if let Some(d) = desktop {
+                println!(
+                    "desktop [{}]: {} - {} ({})",
+                    d.player_name,
+                    d.title,
+                    d.artist,
+                    if d.playing { "Playing" } else { "Paused" }
+                );
+            } else {
+                println!("desktop: no active MPRIS player");
+            }
         }
         IpcResponse::Ok { message } => println!("{message}"),
         IpcResponse::Error { message } => bail!("{message}"),
@@ -142,7 +212,7 @@ async fn main() -> Result<()> {
     let req = match cli.command {
         Commands::Status => IpcRequest::Status,
         Commands::Pair => IpcRequest::PairStart,
-        Commands::Devices => IpcRequest::ListDevices,
+        Commands::Devices | Commands::Battery => IpcRequest::ListDevices,
         Commands::Ping { endpoint_id } => IpcRequest::Ping { endpoint_id },
         Commands::Unpair { endpoint_id } => IpcRequest::Unpair { endpoint_id },
         Commands::Capability {
@@ -154,6 +224,31 @@ async fn main() -> Result<()> {
             capability: name,
             enabled: state == "on",
         },
+        Commands::Find { stop, endpoint_id } => IpcRequest::FindPhone {
+            endpoint_id,
+            active: !stop,
+        },
+        Commands::Send { path, endpoint_id } => {
+            let abs = std::fs::canonicalize(&path).unwrap_or(path);
+            IpcRequest::SendFile {
+                endpoint_id,
+                path: abs.display().to_string(),
+            }
+        }
+        Commands::Transfers => IpcRequest::ListTransfers,
+        Commands::Media {
+            action,
+            endpoint_id,
+        } => {
+            if action == "status" {
+                IpcRequest::MediaStatus { endpoint_id }
+            } else {
+                IpcRequest::MediaCommand {
+                    endpoint_id,
+                    action,
+                }
+            }
+        }
     };
 
     let resp = send_ipc(&sock, &req).await?;

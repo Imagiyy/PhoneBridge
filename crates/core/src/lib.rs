@@ -6,6 +6,8 @@ pub mod iroh_link;
 pub mod link;
 pub mod pairing;
 pub mod proto;
+pub mod sanitize;
+pub mod transfer;
 
 pub use identity::DeviceIdentity;
 pub use iroh_link::{IrohLink, IrohNode, PHONEBRIDGE_ALPN};

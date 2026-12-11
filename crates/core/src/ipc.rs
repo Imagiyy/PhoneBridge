@@ -1,10 +1,13 @@
-//! JSON-line IPC protocol shared between `phoned` and `phonectl` (and Noctalia).
+//! JSON-line IPC protocol shared between `phoned`, `phonectl`, and the desktop GUI.
 
 use serde::{Deserialize, Serialize};
 
-use crate::pairing::{Capabilities, QrPayload, StoredDeviceKind};
+use crate::{
+    pairing::{Capabilities, QrPayload, StoredDeviceKind},
+    transfer::TransferStatus,
+};
 
-/// Request sent from `phonectl` to `phoned` over the Unix domain socket.
+/// Request sent from `phonectl` or the desktop GUI to `phoned` over the Unix socket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcRequest {
@@ -22,6 +25,63 @@ pub enum IpcRequest {
         capability: String,
         enabled: bool,
     },
+    FindPhone {
+        endpoint_id: Option<String>,
+        active: bool,
+    },
+    SendFile {
+        endpoint_id: Option<String>,
+        path: String,
+    },
+    ListTransfers,
+    ListNotifications,
+    ReplyNotification {
+        endpoint_id: String,
+        notif_id: String,
+        reply_text: String,
+    },
+    DismissNotification {
+        endpoint_id: String,
+        notif_id: String,
+    },
+    MediaStatus {
+        endpoint_id: Option<String>,
+    },
+    MediaCommand {
+        endpoint_id: Option<String>,
+        action: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeerBattery {
+    pub level: u32,
+    pub charging: bool,
+    pub updated_at_unix_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationSummary {
+    pub endpoint_id: String,
+    pub notif_id: String,
+    pub app_name: String,
+    pub title: String,
+    pub text: String,
+    pub posted_at_ms: i64,
+    pub can_reply: bool,
+    pub is_ongoing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSummary {
+    pub source: String,
+    pub player_name: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    pub position_ms: i64,
+    pub duration_ms: i64,
 }
 
 /// Device summary returned in IPC responses.
@@ -33,10 +93,11 @@ pub struct DeviceStatus {
     pub revoked: bool,
     pub connected: bool,
     pub link_kind: Option<String>,
+    pub battery: Option<PeerBattery>,
     pub capabilities: Capabilities,
 }
 
-/// Response returned from `phoned` to `phonectl`.
+/// Response returned from `phoned` to `phonectl` / desktop GUI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum IpcResponse {
@@ -49,6 +110,8 @@ pub enum IpcResponse {
     PairOffer {
         qr: QrPayload,
         qr_json: String,
+        /// Square boolean grid encoded as `'1'`/`'0'` rows so GUIs can render QR cleanly.
+        qr_rows: Vec<String>,
     },
     Devices {
         devices: Vec<DeviceStatus>,
@@ -59,6 +122,16 @@ pub enum IpcResponse {
         rtt_ms: u64,
         link_kind: String,
     },
+    Transfers {
+        transfers: Vec<TransferStatus>,
+    },
+    Notifications {
+        notifications: Vec<NotificationSummary>,
+    },
+    Media {
+        phone: Option<MediaSummary>,
+        desktop: Option<MediaSummary>,
+    },
     Ok {
         message: String,
     },
@@ -66,4 +139,3 @@ pub enum IpcResponse {
         message: String,
     },
 }
-

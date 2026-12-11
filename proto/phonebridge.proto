@@ -14,6 +14,21 @@ message Envelope {
     PairRequest pair_request = 12;
     PairResponse pair_response = 13;
     Error error = 14;
+
+    BatteryStatus battery_status = 20;
+    FindPhone find_phone = 21;
+
+    NotificationPost notification_post = 30;
+    NotificationDismiss notification_dismiss = 31;
+    NotificationReply notification_reply = 32;
+
+    FileOffer file_offer = 40;
+    FileAccept file_accept = 41;
+    FileChunk file_chunk = 42;
+    FileDone file_done = 43;
+
+    MediaState media_state = 50;
+    MediaCommand media_command = 51;
   }
 }
 
@@ -54,3 +69,71 @@ enum DeviceKind {
   DEVICE_KIND_ANDROID = 2;
 }
 
+message BatteryStatus {
+  uint32 level = 1;
+  bool charging = 2;
+}
+
+message FindPhone {
+  bool active = 1;
+}
+
+message NotificationPost {
+  string notif_id = 1;
+  string app_name = 2;
+  string title = 3;
+  string text = 4;
+  int64 posted_at_ms = 5;
+  bool can_reply = 6;
+  bool is_ongoing = 7;
+}
+
+message NotificationDismiss {
+  string notif_id = 1;
+}
+
+message NotificationReply {
+  string notif_id = 1;
+  string reply_text = 2;
+}
+
+message FileOffer {
+  string transfer_id = 1;
+  string file_name = 2;
+  uint64 total_bytes = 3;
+  bytes blake3_hash = 4;
+}
+
+message FileAccept {
+  string transfer_id = 1;
+  bool accepted = 2;
+  uint64 resume_offset = 3;
+  string reason = 4;
+}
+
+message FileChunk {
+  string transfer_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+
+message FileDone {
+  string transfer_id = 1;
+  bool ok = 2;
+  bytes blake3_hash = 3;
+  string reason = 4;
+}
+
+message MediaState {
+  string player_name = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  bool playing = 5;
+  int64 position_ms = 6;
+  int64 duration_ms = 7;
+}
+
+message MediaCommand {
+  string action = 1;
+}

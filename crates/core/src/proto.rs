@@ -9,7 +9,11 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/phonebridge.v1.rs"));
 }
 
-pub use pb::{envelope::Body, DeviceKind, Envelope, Error as ProtoError, PairRequest, PairResponse, Ping, Pong};
+pub use pb::{
+    envelope::Body, BatteryStatus, DeviceKind, Envelope, Error as ProtoError, FileAccept,
+    FileChunk, FileDone, FileOffer, FindPhone, MediaCommand, MediaState, NotificationDismiss,
+    NotificationPost, NotificationReply, PairRequest, PairResponse, Ping, Pong,
+};
 
 /// Wire protocol version for Phase 1+.
 pub const PROTOCOL_VERSION: u32 = 1;

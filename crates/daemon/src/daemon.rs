@@ -1,10 +1,10 @@
-//! Core daemon state, iroh link supervision, reconnect loop, and Unix socket IPC server.
+//! Core daemon state, iroh link supervision, Phase 2 services, and Unix socket IPC server.
 
 use std::{
     collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -17,19 +17,32 @@ use iroh::EndpointId;
 use phonebridge_core::{
     DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind, PROTOCOL_VERSION,
     PairingSession,
-    ipc::{DeviceStatus, IpcRequest, IpcResponse},
+    ipc::{DeviceStatus, IpcRequest, IpcResponse, MediaSummary, PeerBattery},
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
-    proto::{Body, Ping, Pong},
+    proto::{
+        Body, FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
+        NotificationReply, Ping, Pong,
+    },
+    transfer::{
+        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
+        stream_file_chunks,
+    },
 };
+use qrcode::{Color, QrCode};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
     sync::{Mutex, RwLock, oneshot},
 };
 use tracing::{info, warn};
+use zbus::Connection as DbusConnection;
 
-use crate::store::DeviceStore;
+use crate::{
+    mpris,
+    notifications::{DesktopNotifEvent, NotificationBridge},
+    store::DeviceStore,
+};
 
 struct LivePeer {
     link: Arc<IrohLink>,
@@ -42,45 +55,82 @@ pub struct DaemonState {
     device_name: String,
     node: Arc<IrohNode>,
     store: Arc<DeviceStore>,
+    downloads_dir: PathBuf,
+    dbus: Option<DbusConnection>,
+    notifications: Option<Arc<NotificationBridge>>,
     pairing_session: Mutex<Option<PairingSession>>,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
+    peer_battery: RwLock<HashMap<EndpointId, PeerBattery>>,
+    phone_media: RwLock<HashMap<EndpointId, MediaSummary>>,
+    transfers: Arc<RwLock<HashMap<String, TransferStatus>>>,
+    incoming_rx: Arc<Mutex<HashMap<String, (EndpointId, IncomingFileReceiver)>>>,
+    pending_offers: Arc<Mutex<HashMap<String, oneshot::Sender<FileAccept>>>>,
+    pending_done: Arc<Mutex<HashMap<String, oneshot::Sender<FileDone>>>>,
     next_msg_id: AtomicU64,
     next_link_gen: AtomicU64,
 }
 
 impl DaemonState {
-    /// Initializes the daemon state and binds the `iroh` endpoint.
+    /// Initializes the daemon state, D-Bus bridges, and binds the `iroh` endpoint.
     pub async fn new(
         identity: DeviceIdentity,
         device_name: String,
         store: Arc<DeviceStore>,
-    ) -> Result<Arc<Self>> {
+        downloads_dir: PathBuf,
+    ) -> Result<(
+        Arc<Self>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
+    )> {
         let node = Arc::new(
             IrohNode::bind(identity.clone(), device_name.clone(), DeviceKind::Linux).await?,
         );
         node.online().await;
         info!(endpoint_id = %node.endpoint_id().fmt_short(), "iroh endpoint online");
 
-        Ok(Arc::new(Self {
+        let dbus = DbusConnection::session().await.ok();
+        let (notifications, notif_rx) = match NotificationBridge::connect().await {
+            Ok((bridge, rx)) => (Some(bridge), Some(rx)),
+            Err(err) => {
+                warn!("desktop notification bridge unavailable: {err}");
+                (None, None)
+            }
+        };
+
+        let state = Arc::new(Self {
             identity,
             device_name,
             node,
             store,
+            downloads_dir,
+            dbus,
+            notifications,
             pairing_session: Mutex::new(None),
             peers: RwLock::new(HashMap::new()),
             pending_pings: Mutex::new(HashMap::new()),
+            peer_battery: RwLock::new(HashMap::new()),
+            phone_media: RwLock::new(HashMap::new()),
+            transfers: Arc::new(RwLock::new(HashMap::new())),
+            incoming_rx: Arc::new(Mutex::new(HashMap::new())),
+            pending_offers: Arc::new(Mutex::new(HashMap::new())),
+            pending_done: Arc::new(Mutex::new(HashMap::new())),
             next_msg_id: AtomicU64::new(1),
             next_link_gen: AtomicU64::new(1),
-        }))
+        });
+
+        Ok((state, notif_rx))
     }
 
     pub fn endpoint_id(&self) -> EndpointId {
         self.node.endpoint_id()
     }
 
-    /// Runs the accept loop, reconnect loop, and Unix socket IPC server until shutdown.
-    pub async fn run(self: Arc<Self>, sock_path: &Path) -> Result<()> {
+    /// Runs the accept loop, reconnect loop, D-Bus watchers, and Unix socket IPC server.
+    pub async fn run(
+        self: Arc<Self>,
+        sock_path: &Path,
+        notif_rx: Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
+    ) -> Result<()> {
         if let Some(parent) = sock_path.parent() {
             fs::create_dir_all(parent)?;
             fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
@@ -100,6 +150,14 @@ impl DaemonState {
         let reconnect_state = self.clone();
         tokio::spawn(async move { reconnect_state.reconnect_loop().await });
 
+        if let Some(rx) = notif_rx {
+            let notif_state = self.clone();
+            tokio::spawn(async move { notif_state.notif_event_loop(rx).await });
+        }
+
+        let mpris_state = self.clone();
+        tokio::spawn(async move { mpris_state.mpris_sync_loop().await });
+
         loop {
             let (stream, _) = listener.accept().await?;
             let state = self.clone();
@@ -108,6 +166,99 @@ impl DaemonState {
                     warn!("IPC client error: {err}");
                 }
             });
+        }
+    }
+
+    async fn notif_event_loop(
+        self: Arc<Self>,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>,
+    ) {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                DesktopNotifEvent::Replied {
+                    endpoint_id,
+                    notif_id,
+                    reply_text,
+                } => {
+                    if let Ok(peer_id) = endpoint_id.parse::<EndpointId>() {
+                        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                        let env = Envelope {
+                            version: PROTOCOL_VERSION,
+                            id,
+                            reply_to: 0,
+                            body: Some(Body::NotificationReply(NotificationReply {
+                                notif_id,
+                                reply_text,
+                            })),
+                        };
+                        let _ = self.send_to_live_peer(&peer_id, &env).await;
+                    }
+                }
+                DesktopNotifEvent::Dismissed {
+                    endpoint_id,
+                    notif_id,
+                } => {
+                    if let Ok(peer_id) = endpoint_id.parse::<EndpointId>() {
+                        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                        let env = Envelope {
+                            version: PROTOCOL_VERSION,
+                            id,
+                            reply_to: 0,
+                            body: Some(Body::NotificationDismiss(NotificationDismiss { notif_id })),
+                        };
+                        let _ = self.send_to_live_peer(&peer_id, &env).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn mpris_sync_loop(self: Arc<Self>) {
+        let mut last_sig: Option<(String, String, bool)> = None;
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Some(ref dbus) = self.dbus else {
+                continue;
+            };
+            let Some(media) = mpris::get_desktop_media(dbus).await else {
+                continue;
+            };
+            let sig = (
+                media.player_name.clone(),
+                media.title.clone(),
+                media.playing,
+            );
+            if last_sig.as_ref() == Some(&sig) {
+                continue;
+            }
+            last_sig = Some(sig);
+
+            let peers: Vec<Arc<IrohLink>> = self
+                .peers
+                .read()
+                .await
+                .values()
+                .filter(|p| p.link.is_alive())
+                .map(|p| p.link.clone())
+                .collect();
+            for link in peers {
+                let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::MediaState(MediaState {
+                        player_name: media.player_name.clone(),
+                        title: media.title.clone(),
+                        artist: media.artist.clone(),
+                        album: media.album.clone(),
+                        playing: media.playing,
+                        position_ms: media.position_ms,
+                        duration_ms: media.duration_ms,
+                    })),
+                };
+                let _ = link.send_envelope(&env).await;
+            }
         }
     }
 
@@ -158,22 +309,20 @@ impl DaemonState {
                     continue;
                 }
                 any_disconnected = true;
-                match tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
-                    .await
+                if let Ok(Ok(link)) =
+                    tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
+                        .await
                 {
-                    Ok(Ok(link)) => {
-                        info!(peer = %peer_id.fmt_short(), "reconnected to paired peer");
-                        self.install_link(link).await;
-                        backoff_secs = 2;
-                    }
-                    Ok(Err(_)) | Err(_) => {}
+                    info!(peer = %peer_id.fmt_short(), "reconnected to paired peer");
+                    self.install_link(link).await;
+                    backoff_secs = 2;
                 }
             }
-            if any_disconnected {
-                backoff_secs = (backoff_secs * 2).min(20);
+            backoff_secs = if any_disconnected {
+                (backoff_secs * 2).min(20)
             } else {
-                backoff_secs = 4;
-            }
+                4
+            };
         }
     }
 
@@ -226,7 +375,29 @@ impl DaemonState {
         }
     }
 
-    async fn dispatch_envelope(&self, link: &Arc<IrohLink>, env: Envelope) {
+    async fn send_to_live_peer(&self, peer_id: &EndpointId, env: &Envelope) -> Result<()> {
+        let link = self
+            .peers
+            .read()
+            .await
+            .get(peer_id)
+            .filter(|p| p.link.is_alive())
+            .map(|p| p.link.clone())
+            .ok_or_else(|| anyhow::anyhow!("peer offline"))?;
+        link.send_envelope(env).await?;
+        Ok(())
+    }
+
+    async fn dispatch_envelope(self: &Arc<Self>, link: &Arc<IrohLink>, env: Envelope) {
+        let peer_id = link.remote_id();
+        let peer_str = peer_id.to_string();
+        let dev = self.store.get(&peer_str).ok().flatten();
+        if dev.as_ref().is_none_or(|d| d.revoked) {
+            link.close("revoked").await;
+            return;
+        }
+        let dev = dev.unwrap();
+
         match env.body {
             Some(Body::Ping(ping)) => {
                 let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
@@ -239,20 +410,220 @@ impl DaemonState {
                         device_name: self.device_name.clone(),
                     })),
                 };
-                if let Err(err) = link.send_envelope(&pong).await {
-                    warn!("failed to send Pong: {err}");
-                }
+                let _ = link.send_envelope(&pong).await;
             }
             Some(Body::Pong(pong)) => {
                 if let Some(tx) = self.pending_pings.lock().await.remove(&env.reply_to) {
                     let _ = tx.send(pong);
                 }
             }
+            Some(Body::BatteryStatus(b)) if dev.capabilities.battery => {
+                self.peer_battery.write().await.insert(
+                    peer_id,
+                    PeerBattery {
+                        level: b.level.min(100),
+                        charging: b.charging,
+                        updated_at_unix_ms: now_unix_ms(),
+                    },
+                );
+            }
+            Some(Body::NotificationPost(post)) if dev.capabilities.notifications => {
+                if let Some(ref bridge) = self.notifications {
+                    if let Err(err) = bridge.post_from_phone(&peer_str, &dev.name, &post).await {
+                        warn!("failed to post notification: {err}");
+                    }
+                }
+            }
+            Some(Body::NotificationDismiss(d)) if dev.capabilities.notifications => {
+                if let Some(ref bridge) = self.notifications {
+                    let _ = bridge.close_from_remote(&peer_str, &d.notif_id).await;
+                }
+            }
+            Some(Body::MediaState(m)) if dev.capabilities.media_control => {
+                self.phone_media.write().await.insert(
+                    peer_id,
+                    MediaSummary {
+                        source: "phone".into(),
+                        player_name: m.player_name,
+                        title: m.title,
+                        artist: m.artist,
+                        album: m.album,
+                        playing: m.playing,
+                        position_ms: m.position_ms,
+                        duration_ms: m.duration_ms,
+                    },
+                );
+            }
+            Some(Body::MediaCommand(cmd)) if dev.capabilities.media_control => {
+                if let Some(ref dbus) = self.dbus {
+                    if let Err(err) = mpris::control_desktop_media(dbus, &cmd.action).await {
+                        warn!("MPRIS command failed: {err}");
+                    }
+                }
+            }
+            Some(Body::FileOffer(offer)) => {
+                let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                if !dev.capabilities.file_transfer {
+                    let reject = build_file_accept(
+                        msg_id,
+                        env.id,
+                        offer.transfer_id,
+                        false,
+                        0,
+                        "file_transfer capability is disabled on laptop".into(),
+                    );
+                    let _ = link.send_envelope(&reject).await;
+                    return;
+                }
+
+                match IncomingFileReceiver::prepare(&self.downloads_dir, &offer) {
+                    Ok((rx, resume_offset)) => {
+                        let status = TransferStatus {
+                            transfer_id: offer.transfer_id.clone(),
+                            direction: "receive".into(),
+                            file_name: rx.file_name().to_string(),
+                            bytes_done: resume_offset,
+                            total_bytes: rx.total_bytes(),
+                            state: "receiving".into(),
+                            saved_path: None,
+                            error: None,
+                        };
+                        self.transfers
+                            .write()
+                            .await
+                            .insert(offer.transfer_id.clone(), status);
+                        self.incoming_rx
+                            .lock()
+                            .await
+                            .insert(offer.transfer_id.clone(), (peer_id, rx));
+                        let accept = build_file_accept(
+                            msg_id,
+                            env.id,
+                            offer.transfer_id,
+                            true,
+                            resume_offset,
+                            String::new(),
+                        );
+                        let _ = link.send_envelope(&accept).await;
+                    }
+                    Err(err) => {
+                        let reject = build_file_accept(
+                            msg_id,
+                            env.id,
+                            offer.transfer_id,
+                            false,
+                            0,
+                            err.to_string(),
+                        );
+                        let _ = link.send_envelope(&reject).await;
+                    }
+                }
+            }
+            Some(Body::FileAccept(acc)) => {
+                if let Some(tx) = self.pending_offers.lock().await.remove(&acc.transfer_id) {
+                    let _ = tx.send(acc);
+                }
+            }
+            Some(Body::FileChunk(chunk)) => {
+                self.handle_file_chunk(link, peer_id, chunk.transfer_id, chunk.offset, &chunk.data)
+                    .await;
+            }
+            Some(Body::FileDone(done)) => {
+                if let Some(tx) = self.pending_done.lock().await.remove(&done.transfer_id) {
+                    let _ = tx.send(done);
+                }
+            }
             _ => {}
         }
     }
 
-    async fn get_or_connect_link(&self, state: &Arc<Self>, peer_id: EndpointId) -> Result<Arc<IrohLink>> {
+    async fn handle_file_chunk(
+        &self,
+        link: &Arc<IrohLink>,
+        peer_id: EndpointId,
+        transfer_id: String,
+        offset: u64,
+        data: &[u8],
+    ) {
+        let mut rx_map = self.incoming_rx.lock().await;
+        let Some((owner, _)) = rx_map.get(&transfer_id) else {
+            return;
+        };
+        if *owner != peer_id {
+            return;
+        }
+
+        let write_res = {
+            let (_, rx) = rx_map.get_mut(&transfer_id).unwrap();
+            rx.write_chunk(offset, data)
+                .map(|done| (done, rx.total_bytes()))
+        };
+
+        match write_res {
+            Ok((bytes_done, total_bytes)) => {
+                if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                    st.bytes_done = bytes_done;
+                }
+                if bytes_done == total_bytes {
+                    let (_, rx) = rx_map.remove(&transfer_id).unwrap();
+                    drop(rx_map);
+                    let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    match rx.finalize() {
+                        Ok((saved_path, hash)) => {
+                            let saved_str = saved_path.display().to_string();
+                            if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                                st.state = "completed".into();
+                                st.saved_path = Some(saved_str.clone());
+                            }
+                            if let Some(ref bridge) = self.notifications {
+                                let name = saved_path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("file");
+                                let _ = bridge
+                                    .notify_local("File Received", &format!("Saved {name}"))
+                                    .await;
+                            }
+                            let done_env =
+                                build_file_done(msg_id, transfer_id, true, &hash, String::new());
+                            let _ = link.send_envelope(&done_env).await;
+                        }
+                        Err(err) => {
+                            if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                                st.state = "failed".into();
+                                st.error = Some(err.to_string());
+                            }
+                            let done_env = build_file_done(
+                                msg_id,
+                                transfer_id,
+                                false,
+                                &[0u8; 32],
+                                err.to_string(),
+                            );
+                            let _ = link.send_envelope(&done_env).await;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                rx_map.remove(&transfer_id);
+                if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                    st.state = "failed".into();
+                    st.error = Some(err.to_string());
+                }
+                let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let done_env =
+                    build_file_done(msg_id, transfer_id, false, &[0u8; 32], err.to_string());
+                let _ = link.send_envelope(&done_env).await;
+            }
+        }
+    }
+
+    async fn get_or_connect_link(
+        &self,
+        state: &Arc<Self>,
+        peer_id: EndpointId,
+    ) -> Result<Arc<IrohLink>> {
         if let Some(existing) = self.peers.read().await.get(&peer_id).map(|p| p.link.clone()) {
             if existing.is_alive() {
                 return Ok(existing);
@@ -277,13 +648,17 @@ impl DaemonState {
             anyhow::bail!("device {peer_id} is revoked");
         }
 
-        // First try existing link; if Wi-Fi toggled and the stream died, reconnect once.
         let mut last_err = None;
         for attempt in 0..2 {
             let link = if attempt == 0 {
                 state.get_or_connect_link(state, peer_id).await
             } else {
-                match tokio::time::timeout(Duration::from_secs(8), state.node.connect_trusted(peer_id)).await {
+                match tokio::time::timeout(
+                    Duration::from_secs(8),
+                    state.node.connect_trusted(peer_id),
+                )
+                .await
+                {
                     Ok(Ok(fresh)) => {
                         state.install_link(fresh.clone()).await;
                         Ok(fresh)
@@ -338,6 +713,145 @@ impl DaemonState {
         Err(last_err.unwrap_or_else(|| anyhow::anyhow!("ping failed")))
     }
 
+    async fn start_file_send(
+        state: Arc<Self>,
+        peer_id: EndpointId,
+        path: PathBuf,
+    ) -> Result<String> {
+        let dev = state
+            .store
+            .get(&peer_id.to_string())?
+            .ok_or_else(|| anyhow::anyhow!("device not paired"))?;
+        if dev.revoked {
+            anyhow::bail!("device is revoked");
+        }
+        if !dev.capabilities.file_transfer {
+            anyhow::bail!("file_transfer capability is disabled for {}", dev.name);
+        }
+
+        let transfer_id = format!("tx-{}", now_unix_ms());
+        let msg_id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let (offer_env, expected_hash, total_bytes, safe_name) =
+            build_file_offer(transfer_id.clone(), &path, msg_id)?;
+        let link = state.get_or_connect_link(&state, peer_id).await?;
+
+        state.transfers.write().await.insert(
+            transfer_id.clone(),
+            TransferStatus {
+                transfer_id: transfer_id.clone(),
+                direction: "send".into(),
+                file_name: safe_name,
+                bytes_done: 0,
+                total_bytes,
+                state: "offering".into(),
+                saved_path: Some(path.display().to_string()),
+                error: None,
+            },
+        );
+
+        let (acc_tx, acc_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
+        state
+            .pending_offers
+            .lock()
+            .await
+            .insert(transfer_id.clone(), acc_tx);
+        state
+            .pending_done
+            .lock()
+            .await
+            .insert(transfer_id.clone(), done_tx);
+
+        if let Err(err) = link.send_envelope(&offer_env).await {
+            state.pending_offers.lock().await.remove(&transfer_id);
+            state.pending_done.lock().await.remove(&transfer_id);
+            return Err(err.into());
+        }
+
+        let tid_bg = transfer_id.clone();
+        tokio::spawn(async move {
+            let acc = match tokio::time::timeout(Duration::from_secs(15), acc_rx).await {
+                Ok(Ok(a)) => a,
+                _ => {
+                    state.pending_offers.lock().await.remove(&tid_bg);
+                    state.pending_done.lock().await.remove(&tid_bg);
+                    if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                        st.state = "failed".into();
+                        st.error = Some("offer timed out".into());
+                    }
+                    return;
+                }
+            };
+            if !acc.accepted {
+                state.pending_done.lock().await.remove(&tid_bg);
+                if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                    st.state = "rejected".into();
+                    st.error = Some(acc.reason);
+                }
+                return;
+            }
+            if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                st.state = "sending".into();
+                st.bytes_done = acc.resume_offset;
+            }
+
+            let transfers = state.transfers.clone();
+            let tid_prog = tid_bg.clone();
+            let stream_res = stream_file_chunks(
+                &*link,
+                &tid_bg,
+                &path,
+                acc.resume_offset,
+                &state.next_msg_id,
+                move |done| {
+                    if let Ok(mut map) = transfers.try_write() {
+                        if let Some(st) = map.get_mut(&tid_prog) {
+                            st.bytes_done = done;
+                        }
+                    }
+                },
+            )
+            .await;
+
+            if let Err(err) = stream_res {
+                state.pending_done.lock().await.remove(&tid_bg);
+                if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                    st.state = "failed".into();
+                    st.error = Some(err.to_string());
+                }
+                return;
+            }
+
+            match tokio::time::timeout(Duration::from_secs(30), done_rx).await {
+                Ok(Ok(done)) if done.ok && done.blake3_hash == expected_hash.as_slice() => {
+                    if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                        st.bytes_done = total_bytes;
+                        st.state = "completed".into();
+                    }
+                }
+                Ok(Ok(done)) => {
+                    if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                        st.state = "failed".into();
+                        st.error = Some(if done.reason.is_empty() {
+                            "hash mismatch".into()
+                        } else {
+                            done.reason
+                        });
+                    }
+                }
+                _ => {
+                    state.pending_done.lock().await.remove(&tid_bg);
+                    if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                        st.state = "failed".into();
+                        st.error = Some("completion ack timed out".into());
+                    }
+                }
+            }
+        });
+
+        Ok(transfer_id)
+    }
+
     pub async fn handle_request(state: &Arc<Self>, req: IpcRequest) -> IpcResponse {
         match req {
             IpcRequest::Status => {
@@ -363,23 +877,26 @@ impl DaemonState {
                     Ok(j) => j,
                     Err(e) => return IpcResponse::Error { message: e.to_string() },
                 };
+                let qr_rows = build_qr_rows(&qr_json);
                 *state.pairing_session.lock().await = Some(offer.session);
                 IpcResponse::PairOffer {
                     qr: offer.qr,
                     qr_json,
+                    qr_rows,
                 }
             }
             IpcRequest::ListDevices => match state.store.list() {
                 Ok(devs) => {
                     let peers = state.peers.read().await;
+                    let batts = state.peer_battery.read().await;
                     let devices = devs
                         .into_iter()
                         .map(|d| {
-                            let live = d
-                                .parsed_endpoint_id()
-                                .ok()
+                            let parsed = d.parsed_endpoint_id().ok();
+                            let live = parsed
                                 .and_then(|id| peers.get(&id))
                                 .filter(|p| p.link.is_alive());
+                            let battery = parsed.and_then(|id| batts.get(&id).cloned());
                             DeviceStatus {
                                 endpoint_id: d.endpoint_id,
                                 name: d.name,
@@ -387,6 +904,7 @@ impl DaemonState {
                                 revoked: d.revoked,
                                 connected: live.is_some(),
                                 link_kind: live.map(|p| format!("{:?}", p.link.kind())),
+                                battery,
                                 capabilities: d.capabilities,
                             }
                         })
@@ -444,8 +962,193 @@ impl DaemonState {
                     message: e.to_string(),
                 },
             },
+            IpcRequest::FindPhone {
+                endpoint_id,
+                active,
+            } => {
+                let target_id = match resolve_target_peer(&state.store, endpoint_id) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                let dev = state.store.get(&target_id.to_string()).ok().flatten();
+                if dev.as_ref().is_none_or(|d| !d.capabilities.find_phone) {
+                    return IpcResponse::Error {
+                        message: "find_phone capability disabled".into(),
+                    };
+                }
+                let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::FindPhone(FindPhone { active })),
+                };
+                match state.get_or_connect_link(state, target_id).await {
+                    Ok(link) => match link.send_envelope(&env).await {
+                        Ok(()) => IpcResponse::Ok {
+                            message: if active {
+                                "ringing phone".into()
+                            } else {
+                                "stopped phone ring".into()
+                            },
+                        },
+                        Err(e) => IpcResponse::Error {
+                            message: e.to_string(),
+                        },
+                    },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::SendFile { endpoint_id, path } => {
+                let target_id = match resolve_target_peer(&state.store, endpoint_id) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                match Self::start_file_send(state.clone(), target_id, PathBuf::from(path)).await {
+                    Ok(tid) => IpcResponse::Ok {
+                        message: format!("started transfer {tid}"),
+                    },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::ListTransfers => {
+                let list: Vec<TransferStatus> = state
+                    .transfers
+                    .read()
+                    .await
+                    .values()
+                    .cloned()
+                    .collect();
+                IpcResponse::Transfers { transfers: list }
+            }
+            IpcRequest::ListNotifications => {
+                let list = match state.notifications {
+                    Some(ref bridge) => bridge.list_recent().await,
+                    None => Vec::new(),
+                };
+                IpcResponse::Notifications {
+                    notifications: list,
+                }
+            }
+            IpcRequest::ReplyNotification {
+                endpoint_id,
+                notif_id,
+                reply_text,
+            } => {
+                let Ok(peer_id) = endpoint_id.parse::<EndpointId>() else {
+                    return IpcResponse::Error {
+                        message: "invalid endpoint_id".into(),
+                    };
+                };
+                let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::NotificationReply(NotificationReply {
+                        notif_id,
+                        reply_text,
+                    })),
+                };
+                match state.send_to_live_peer(&peer_id, &env).await {
+                    Ok(()) => IpcResponse::Ok {
+                        message: "reply sent".into(),
+                    },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::DismissNotification {
+                endpoint_id,
+                notif_id,
+            } => {
+                if let Some(ref bridge) = state.notifications {
+                    let _ = bridge.close_from_remote(&endpoint_id, &notif_id).await;
+                }
+                if let Ok(peer_id) = endpoint_id.parse::<EndpointId>() {
+                    let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    let env = Envelope {
+                        version: PROTOCOL_VERSION,
+                        id,
+                        reply_to: 0,
+                        body: Some(Body::NotificationDismiss(NotificationDismiss { notif_id })),
+                    };
+                    let _ = state.send_to_live_peer(&peer_id, &env).await;
+                }
+                IpcResponse::Ok {
+                    message: "dismissed".into(),
+                }
+            }
+            IpcRequest::MediaStatus { endpoint_id } => {
+                let target = resolve_target_peer(&state.store, endpoint_id).ok();
+                let phone = match target {
+                    Some(id) => state.phone_media.read().await.get(&id).cloned(),
+                    None => None,
+                };
+                let desktop = match state.dbus {
+                    Some(ref conn) => mpris::get_desktop_media(conn).await,
+                    None => None,
+                };
+                IpcResponse::Media { phone, desktop }
+            }
+            IpcRequest::MediaCommand {
+                endpoint_id,
+                action,
+            } => {
+                let target_id = match resolve_target_peer(&state.store, endpoint_id) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                let dev = state.store.get(&target_id.to_string()).ok().flatten();
+                if dev.as_ref().is_none_or(|d| !d.capabilities.media_control) {
+                    return IpcResponse::Error {
+                        message: "media_control capability disabled".into(),
+                    };
+                }
+                let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::MediaCommand(MediaCommand {
+                        action: action.clone(),
+                    })),
+                };
+                match state.send_to_live_peer(&target_id, &env).await {
+                    Ok(()) => IpcResponse::Ok {
+                        message: format!("sent media command '{action}'"),
+                    },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
         }
     }
+}
+
+fn build_qr_rows(qr_json: &str) -> Vec<String> {
+    let Ok(code) = QrCode::new(qr_json.as_bytes()) else {
+        return Vec::new();
+    };
+    let width = code.width();
+    let colors = code.to_colors();
+    colors
+        .chunks(width)
+        .map(|row| {
+            row.iter()
+                .map(|c| match c {
+                    Color::Dark => '1',
+                    Color::Light => '0',
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn resolve_target_peer(store: &DeviceStore, explicit: Option<String>) -> Result<EndpointId> {
@@ -486,4 +1189,3 @@ async fn handle_ipc_client(state: Arc<DaemonState>, stream: UnixStream) -> Resul
     }
     Ok(())
 }
-
