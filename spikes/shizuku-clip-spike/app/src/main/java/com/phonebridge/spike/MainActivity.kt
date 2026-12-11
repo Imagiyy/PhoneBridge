@@ -18,6 +18,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
@@ -82,7 +84,12 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = 32
-            setPadding(pad, pad * 2, pad, pad)
+            setPadding(pad, 160, pad, 64)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(32 + bars.left, 32 + bars.top, 32 + bars.right, 32 + bars.bottom)
+            insets
         }
 
         statusView = TextView(this).apply {
