@@ -46,11 +46,19 @@ def run_benchmark(raw_fd: int, device_path: str) -> None:
         )
         sock.sendall(f"RX_OK {rx_hash}\n".encode())
 
-        # 2. Laptop -> Phone (1 MiB)
+        # 2. Laptop -> Phone (1 MiB in small chunks to observe RFCOMM flow control)
         tx = bytes((i & 0xFF) for i in range(PAYLOAD_BYTES))
         tx_hash = hashlib.sha256(tx).hexdigest()[:16]
         t1 = time.monotonic()
-        sock.sendall(tx)
+        sent = 0
+        chunk_size = 4096
+        while sent < PAYLOAD_BYTES:
+            n = sock.send(tx[sent : sent + chunk_size])
+            if n <= 0:
+                raise EOFError("RFCOMM send returned 0")
+            sent += n
+            if sent % (256 * 1024) == 0 or sent == PAYLOAD_BYTES:
+                print(f"[rfcomm] Laptop->Phone sent {sent // 1024}/1024 KiB ({time.monotonic() - t1:.2f}s)", flush=True)
         ack = sock.recv(256).decode(errors="replace").strip()
         tx_dt = time.monotonic() - t1
         tx_kib_s = (PAYLOAD_BYTES / 1024.0) / tx_dt
