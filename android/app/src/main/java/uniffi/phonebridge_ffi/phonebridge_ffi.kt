@@ -735,17 +735,37 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_phonebridge_ffi_checksum_func_generate_identity_blob(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_desktop_media(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_dismiss_notification(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_drain_events(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_endpoint_id(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_is_online(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_peers(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_pair_with_qr(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_ping_peer(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_command(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_state(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_start(
     ): Int
@@ -778,19 +798,39 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_phonebridge_ffi_fn_free_phonebridgecore(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_phonebridge_ffi_fn_constructor_phonebridgecore_new(`secretBlob`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`stateDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_phonebridge_ffi_fn_constructor_phonebridgecore_new(`secretBlob`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`stateDir`: RustBuffer.ByValue,`downloadsDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_desktop_media(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_dismiss_notification(`ptr`: Long,`notifId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_drain_events(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_endpoint_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_is_online(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_peers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_transfers(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_pair_with_qr(`ptr`: Long,`qrJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_ping_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_post_notification(`ptr`: Long,`notifId`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`postedAtMs`: Long,`canReply`: Byte,`isOngoing`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_battery(`ptr`: Long,`level`: Int,`charging`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_revoke_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_command(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_state(`ptr`: Long,`playerName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`playing`: Byte,`positionMs`: Long,`durationMs`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`capability`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_start(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
@@ -920,6 +960,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_func_generate_identity_blob() and 0xFFFF) != 60209) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_desktop_media() and 0xFFFF) != 1036) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_dismiss_notification() and 0xFFFF) != 58132) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_drain_events() and 0xFFFF) != 49698) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_endpoint_id() and 0xFFFF) != 59633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -929,13 +978,34 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_peers() and 0xFFFF) != 12269) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers() and 0xFFFF) != 51092) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_pair_with_qr() and 0xFFFF) != 21159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_ping_peer() and 0xFFFF) != 54536) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification() and 0xFFFF) != 39221) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery() and 0xFFFF) != 21608) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer() and 0xFFFF) != 32893) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file() and 0xFFFF) != 25552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_command() and 0xFFFF) != 33271) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_state() and 0xFFFF) != 39757) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability() and 0xFFFF) != 25873) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_start() and 0xFFFF) != 11344) {
@@ -944,7 +1014,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_stop() and 0xFFFF) != 46706) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_phonebridge_ffi_checksum_constructor_phonebridgecore_new() and 0xFFFF) != 32531) {
+    if ((lib.uniffi_phonebridge_ffi_checksum_constructor_phonebridgecore_new() and 0xFFFF) != 4159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1107,6 +1177,29 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1124,6 +1217,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
     }
 }
 
@@ -1324,17 +1440,37 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 public interface PhoneBridgeCoreInterface {
     
+    fun `desktopMedia`(): DesktopMediaInfo?
+    
+    fun `dismissNotification`(`notifId`: kotlin.String)
+    
+    fun `drainEvents`(): List<IncomingEvent>
+    
     fun `endpointId`(): kotlin.String
     
     fun `isOnline`(): kotlin.Boolean
     
     fun `listPeers`(): List<PeerInfo>
     
+    fun `listTransfers`(): List<TransferInfo>
+    
     fun `pairWithQr`(`qrJson`: kotlin.String): PeerInfo
     
     fun `pingPeer`(`endpointId`: kotlin.String?): PingResult
     
+    fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean)
+    
+    fun `reportBattery`(`level`: kotlin.UInt, `charging`: kotlin.Boolean)
+    
     fun `revokePeer`(`endpointId`: kotlin.String)
+    
+    fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String
+    
+    fun `sendMediaCommand`(`endpointId`: kotlin.String?, `action`: kotlin.String)
+    
+    fun `sendMediaState`(`playerName`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String, `playing`: kotlin.Boolean, `positionMs`: kotlin.Long, `durationMs`: kotlin.Long)
+    
+    fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
     
     fun `start`()
     
@@ -1367,7 +1503,7 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`secretBlob`: kotlin.ByteArray, `deviceName`: kotlin.String, `stateDir`: kotlin.String) :
+    constructor(`secretBlob`: kotlin.ByteArray, `deviceName`: kotlin.String, `stateDir`: kotlin.String, `downloadsDir`: kotlin.String) :
         this(UniffiWithHandle, 
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_phonebridge_ffi_fn_constructor_phonebridgecore_new(
@@ -1375,7 +1511,8 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         
         FfiConverterByteArray.lower(`secretBlob`),
         FfiConverterString.lower(`deviceName`),
-        FfiConverterString.lower(`stateDir`),_status)
+        FfiConverterString.lower(`stateDir`),
+        FfiConverterString.lower(`downloadsDir`),_status)
 }
     )
 
@@ -1460,6 +1597,45 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         }
     }
 
+    override fun `desktopMedia`(): DesktopMediaInfo? {
+            return FfiConverterOptionalTypeDesktopMediaInfo.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_desktop_media(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `dismissNotification`(`notifId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_dismiss_notification(
+        it,
+        
+        FfiConverterString.lower(`notifId`),_status)
+}
+    }
+    
+    
+
+    override fun `drainEvents`(): List<IncomingEvent> {
+            return FfiConverterSequenceTypeIncomingEvent.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_drain_events(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `endpointId`(): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -1499,6 +1675,19 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     }
     
 
+    override fun `listTransfers`(): List<TransferInfo> {
+            return FfiConverterSequenceTypeTransferInfo.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_transfers(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     
     @Throws(FfiException::class)override fun `pairWithQr`(`qrJson`: kotlin.String): PeerInfo {
             return FfiConverterTypePeerInfo.lift(
@@ -1529,6 +1718,39 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     }
     
 
+    override fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_post_notification(
+        it,
+        
+        FfiConverterString.lower(`notifId`),
+        FfiConverterString.lower(`appName`),
+        FfiConverterString.lower(`title`),
+        FfiConverterString.lower(`text`),
+        FfiConverterLong.lower(`postedAtMs`),
+        FfiConverterBoolean.lower(`canReply`),
+        FfiConverterBoolean.lower(`isOngoing`),_status)
+}
+    }
+    
+    
+
+    override fun `reportBattery`(`level`: kotlin.UInt, `charging`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_battery(
+        it,
+        
+        FfiConverterUInt.lower(`level`),
+        FfiConverterBoolean.lower(`charging`),_status)
+}
+    }
+    
+    
+
     
     @Throws(FfiException::class)override fun `revokePeer`(`endpointId`: kotlin.String)
         = 
@@ -1538,6 +1760,72 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         it,
         
         FfiConverterString.lower(`endpointId`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `sendMediaCommand`(`endpointId`: kotlin.String?, `action`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_command(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`action`),_status)
+}
+    }
+    
+    
+
+    override fun `sendMediaState`(`playerName`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String, `playing`: kotlin.Boolean, `positionMs`: kotlin.Long, `durationMs`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_state(
+        it,
+        
+        FfiConverterString.lower(`playerName`),
+        FfiConverterString.lower(`title`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`album`),
+        FfiConverterBoolean.lower(`playing`),
+        FfiConverterLong.lower(`positionMs`),
+        FfiConverterLong.lower(`durationMs`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(
+        it,
+        
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterString.lower(`capability`),
+        FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
     
@@ -1608,6 +1896,122 @@ public object FfiConverterTypePhoneBridgeCore: FfiConverter<PhoneBridgeCore, Lon
 
 
 
+data class CapabilityState (
+    var `ping`: kotlin.Boolean
+    , 
+    var `battery`: kotlin.Boolean
+    , 
+    var `notifications`: kotlin.Boolean
+    , 
+    var `mediaControl`: kotlin.Boolean
+    , 
+    var `findPhone`: kotlin.Boolean
+    , 
+    var `fileTransfer`: kotlin.Boolean
+    , 
+    var `clipboard`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<CapabilityState> {
+    override fun read(buf: ByteBuffer): CapabilityState {
+        return CapabilityState(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CapabilityState) = (
+            FfiConverterBoolean.allocationSize(value.`ping`) +
+            FfiConverterBoolean.allocationSize(value.`battery`) +
+            FfiConverterBoolean.allocationSize(value.`notifications`) +
+            FfiConverterBoolean.allocationSize(value.`mediaControl`) +
+            FfiConverterBoolean.allocationSize(value.`findPhone`) +
+            FfiConverterBoolean.allocationSize(value.`fileTransfer`) +
+            FfiConverterBoolean.allocationSize(value.`clipboard`)
+    )
+
+    override fun write(value: CapabilityState, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ping`, buf)
+            FfiConverterBoolean.write(value.`battery`, buf)
+            FfiConverterBoolean.write(value.`notifications`, buf)
+            FfiConverterBoolean.write(value.`mediaControl`, buf)
+            FfiConverterBoolean.write(value.`findPhone`, buf)
+            FfiConverterBoolean.write(value.`fileTransfer`, buf)
+            FfiConverterBoolean.write(value.`clipboard`, buf)
+    }
+}
+
+
+
+data class DesktopMediaInfo (
+    var `playerName`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `artist`: kotlin.String
+    , 
+    var `album`: kotlin.String
+    , 
+    var `playing`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDesktopMediaInfo: FfiConverterRustBuffer<DesktopMediaInfo> {
+    override fun read(buf: ByteBuffer): DesktopMediaInfo {
+        return DesktopMediaInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DesktopMediaInfo) = (
+            FfiConverterString.allocationSize(value.`playerName`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`artist`) +
+            FfiConverterString.allocationSize(value.`album`) +
+            FfiConverterBoolean.allocationSize(value.`playing`)
+    )
+
+    override fun write(value: DesktopMediaInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`playerName`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`artist`, buf)
+            FfiConverterString.write(value.`album`, buf)
+            FfiConverterBoolean.write(value.`playing`, buf)
+    }
+}
+
+
+
 data class PeerInfo (
     var `endpointId`: kotlin.String
     , 
@@ -1620,6 +2024,8 @@ data class PeerInfo (
     var `connected`: kotlin.Boolean
     , 
     var `linkKind`: kotlin.String
+    , 
+    var `capabilities`: CapabilityState
     
 ){
     
@@ -1642,6 +2048,7 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeCapabilityState.read(buf),
         )
     }
 
@@ -1651,7 +2058,8 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterULong.allocationSize(value.`pairedAtUnixMs`) +
             FfiConverterBoolean.allocationSize(value.`revoked`) +
             FfiConverterBoolean.allocationSize(value.`connected`) +
-            FfiConverterString.allocationSize(value.`linkKind`)
+            FfiConverterString.allocationSize(value.`linkKind`) +
+            FfiConverterTypeCapabilityState.allocationSize(value.`capabilities`)
     )
 
     override fun write(value: PeerInfo, buf: ByteBuffer) {
@@ -1661,6 +2069,7 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterBoolean.write(value.`revoked`, buf)
             FfiConverterBoolean.write(value.`connected`, buf)
             FfiConverterString.write(value.`linkKind`, buf)
+            FfiConverterTypeCapabilityState.write(value.`capabilities`, buf)
     }
 }
 
@@ -1709,6 +2118,74 @@ public object FfiConverterTypePingResult: FfiConverterRustBuffer<PingResult> {
             FfiConverterString.write(value.`deviceName`, buf)
             FfiConverterULong.write(value.`rttMs`, buf)
             FfiConverterString.write(value.`linkKind`, buf)
+    }
+}
+
+
+
+data class TransferInfo (
+    var `transferId`: kotlin.String
+    , 
+    var `direction`: kotlin.String
+    , 
+    var `fileName`: kotlin.String
+    , 
+    var `bytesDone`: kotlin.ULong
+    , 
+    var `totalBytes`: kotlin.ULong
+    , 
+    var `state`: kotlin.String
+    , 
+    var `savedPath`: kotlin.String?
+    , 
+    var `error`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTransferInfo: FfiConverterRustBuffer<TransferInfo> {
+    override fun read(buf: ByteBuffer): TransferInfo {
+        return TransferInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TransferInfo) = (
+            FfiConverterString.allocationSize(value.`transferId`) +
+            FfiConverterString.allocationSize(value.`direction`) +
+            FfiConverterString.allocationSize(value.`fileName`) +
+            FfiConverterULong.allocationSize(value.`bytesDone`) +
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterString.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`savedPath`) +
+            FfiConverterOptionalString.allocationSize(value.`error`)
+    )
+
+    override fun write(value: TransferInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`transferId`, buf)
+            FfiConverterString.write(value.`direction`, buf)
+            FfiConverterString.write(value.`fileName`, buf)
+            FfiConverterULong.write(value.`bytesDone`, buf)
+            FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterString.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`savedPath`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
     }
 }
 
@@ -1776,6 +2253,193 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 
+sealed class IncomingEvent {
+    
+    data class FindPhone(
+        val `active`: kotlin.Boolean) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NotificationReply(
+        val `notifId`: kotlin.String, 
+        val `replyText`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NotificationDismiss(
+        val `notifId`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FileReceived(
+        val `fileName`: kotlin.String, 
+        val `savedPath`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class MediaCommand(
+        val `action`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class DesktopMediaUpdated(
+        val `media`: uniffi.phonebridge_ffi.DesktopMediaInfo) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEvent>{
+    override fun read(buf: ByteBuffer): IncomingEvent {
+        return when(buf.getInt()) {
+            1 -> IncomingEvent.FindPhone(
+                FfiConverterBoolean.read(buf),
+                )
+            2 -> IncomingEvent.NotificationReply(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            3 -> IncomingEvent.NotificationDismiss(
+                FfiConverterString.read(buf),
+                )
+            4 -> IncomingEvent.FileReceived(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            5 -> IncomingEvent.MediaCommand(
+                FfiConverterString.read(buf),
+                )
+            6 -> IncomingEvent.DesktopMediaUpdated(
+                FfiConverterTypeDesktopMediaInfo.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: IncomingEvent): ULong = when(value) {
+        is IncomingEvent.FindPhone -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`active`)
+            )
+        }
+        is IncomingEvent.NotificationReply -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`notifId`)
+                + FfiConverterString.allocationSize(value.`replyText`)
+            )
+        }
+        is IncomingEvent.NotificationDismiss -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`notifId`)
+            )
+        }
+        is IncomingEvent.FileReceived -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`fileName`)
+                + FfiConverterString.allocationSize(value.`savedPath`)
+            )
+        }
+        is IncomingEvent.MediaCommand -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`action`)
+            )
+        }
+        is IncomingEvent.DesktopMediaUpdated -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeDesktopMediaInfo.allocationSize(value.`media`)
+            )
+        }
+    }
+
+    override fun write(value: IncomingEvent, buf: ByteBuffer) {
+        when(value) {
+            is IncomingEvent.FindPhone -> {
+                buf.putInt(1)
+                FfiConverterBoolean.write(value.`active`, buf)
+                Unit
+            }
+            is IncomingEvent.NotificationReply -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`notifId`, buf)
+                FfiConverterString.write(value.`replyText`, buf)
+                Unit
+            }
+            is IncomingEvent.NotificationDismiss -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`notifId`, buf)
+                Unit
+            }
+            is IncomingEvent.FileReceived -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`fileName`, buf)
+                FfiConverterString.write(value.`savedPath`, buf)
+                Unit
+            }
+            is IncomingEvent.MediaCommand -> {
+                buf.putInt(5)
+                FfiConverterString.write(value.`action`, buf)
+                Unit
+            }
+            is IncomingEvent.DesktopMediaUpdated -> {
+                buf.putInt(6)
+                FfiConverterTypeDesktopMediaInfo.write(value.`media`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -1812,6 +2476,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDesktopMediaInfo: FfiConverterRustBuffer<DesktopMediaInfo?> {
+    override fun read(buf: ByteBuffer): DesktopMediaInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDesktopMediaInfo.read(buf)
+    }
+
+    override fun allocationSize(value: DesktopMediaInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDesktopMediaInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DesktopMediaInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDesktopMediaInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypePeerInfo: FfiConverterRustBuffer<List<PeerInfo>> {
     override fun read(buf: ByteBuffer): List<PeerInfo> {
         val len = buf.getInt()
@@ -1830,6 +2526,62 @@ public object FfiConverterSequenceTypePeerInfo: FfiConverterRustBuffer<List<Peer
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePeerInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTransferInfo: FfiConverterRustBuffer<List<TransferInfo>> {
+    override fun read(buf: ByteBuffer): List<TransferInfo> {
+        val len = buf.getInt()
+        return List<TransferInfo>(len) {
+            FfiConverterTypeTransferInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TransferInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTransferInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TransferInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTransferInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeIncomingEvent: FfiConverterRustBuffer<List<IncomingEvent>> {
+    override fun read(buf: ByteBuffer): List<IncomingEvent> {
+        val len = buf.getInt()
+        return List<IncomingEvent>(len) {
+            FfiConverterTypeIncomingEvent.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<IncomingEvent>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeIncomingEvent.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<IncomingEvent>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeIncomingEvent.write(it, buf)
         }
     }
 }

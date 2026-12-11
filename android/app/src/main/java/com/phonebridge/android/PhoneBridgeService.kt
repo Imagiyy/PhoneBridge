@@ -5,11 +5,19 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,15 +29,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uniffi.phonebridge_ffi.DesktopMediaInfo
+import uniffi.phonebridge_ffi.IncomingEvent
 import uniffi.phonebridge_ffi.PeerInfo
 import uniffi.phonebridge_ffi.PhoneBridgeCore
 import uniffi.phonebridge_ffi.PingResult
+import uniffi.phonebridge_ffi.TransferInfo
+import java.io.File
 
 data class BridgeUiState(
     val running: Boolean = false,
     val online: Boolean = false,
     val endpointId: String = "",
     val peers: List<PeerInfo> = emptyList(),
+    val transfers: List<TransferInfo> = emptyList(),
+    val desktopMedia: DesktopMediaInfo? = null,
+    val batteryLevel: Int = -1,
+    val batteryCharging: Boolean = false,
+    val findPhoneRinging: Boolean = false,
     val statusMessage: String = "Idle",
 )
 
@@ -37,6 +54,7 @@ class PhoneBridgeService : Service() {
     companion object {
         private const val TAG = "PhoneBridgeService"
         private const val CHANNEL_ID = "phonebridge_service"
+        private const val FILE_CHANNEL_ID = "phonebridge_files"
         private const val NOTIF_ID = 101
 
         private val _uiState = MutableStateFlow(BridgeUiState())
@@ -62,58 +80,156 @@ class PhoneBridgeService : Service() {
             }
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.pairWithQr(qrJson) }
-                refreshPeers()
+                refreshState()
                 onDone(res)
             }
         }
 
         fun pingPeer(endpointId: String?, onDone: (Result<PingResult>) -> Unit) {
-            val core = coreInstance
-            if (core == null) {
-                onDone(Result.failure(IllegalStateException("Service not started")))
-                return
-            }
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.pingPeer(endpointId) }
-                refreshPeers()
+                refreshState()
                 onDone(res)
             }
         }
 
         fun revokePeer(endpointId: String, onDone: (Result<Unit>) -> Unit) {
-            val core = coreInstance
-            if (core == null) {
-                onDone(Result.failure(IllegalStateException("Service not started")))
-                return
-            }
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.revokePeer(endpointId) }
-                refreshPeers()
+                refreshState()
                 onDone(res)
             }
         }
 
-        fun refreshPeers() {
+        fun setCapability(endpointId: String, capability: String, enabled: Boolean, onDone: (Result<Unit>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { core.setCapability(endpointId, capability, enabled) }
+                refreshState()
+                onDone(res)
+            }
+        }
+
+        fun sendMediaCommand(endpointId: String?, action: String, onDone: (Result<Unit>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { core.sendMediaCommand(endpointId, action) }
+                onDone(res)
+            }
+        }
+
+        fun sendUri(context: Context, uri: Uri, endpointId: String?, onDone: (Result<String>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching {
+                    val fileName = resolveDisplayName(context, uri)
+                    val outDir = File(context.cacheDir, "outbound").apply { mkdirs() }
+                    val tempFile = File(outDir, fileName)
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        tempFile.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Failed to open selected file")
+                    core.sendFile(endpointId, tempFile.absolutePath)
+                }
+                refreshState()
+                onDone(res)
+            }
+        }
+
+        fun postNotification(
+            notifId: String,
+            appName: String,
+            title: String,
+            text: String,
+            postedAtMs: Long,
+            canReply: Boolean,
+            isOngoing: Boolean,
+        ) {
             val core = coreInstance ?: return
-            val peers = core.listPeers()
+            CoroutineScope(Dispatchers.IO).launch {
+                core.postNotification(notifId, appName, title, text, postedAtMs, canReply, isOngoing)
+            }
+        }
+
+        fun dismissNotification(notifId: String) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.dismissNotification(notifId)
+            }
+        }
+
+        fun sendMediaState(
+            playerName: String,
+            title: String,
+            artist: String,
+            album: String,
+            playing: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+        ) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendMediaState(playerName, title, artist, album, playing, positionMs, durationMs)
+            }
+        }
+
+        fun stopFindPhone() {
+            FindPhonePlayer.stop()
+            _uiState.value = _uiState.value.copy(findPhoneRinging = false)
+        }
+
+        fun refreshState() {
+            val core = coreInstance ?: return
             _uiState.value = _uiState.value.copy(
                 online = core.isOnline(),
-                peers = peers,
+                peers = core.listPeers(),
+                transfers = core.listTransfers(),
+                desktopMedia = core.desktopMedia(),
             )
+        }
+
+        private fun resolveDisplayName(context: Context, uri: Uri): String {
+            var name: String? = null
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) name = c.getString(idx)
+                }
+            }
+            val raw = (name ?: uri.lastPathSegment ?: "shared_file").substringAfterLast('/')
+            return raw.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "shared_file" }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            if (level >= 0) {
+                val pct = (level * 100) / scale
+                _uiState.value = _uiState.value.copy(batteryLevel = pct, batteryCharging = charging)
+                scope.launch { coreInstance?.reportBattery(pct.toUInt(), charging) }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannels()
         val notif = buildNotification("Starting PhoneBridge node...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             startForeground(NOTIF_ID, notif)
         }
+
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
         scope.launch {
             try {
@@ -122,7 +238,11 @@ class PhoneBridgeService : Service() {
                     val secret = IdentityStore.loadOrCreateSecretBlob(applicationContext)
                     val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                     val stateDir = filesDir.resolve("rust_state").absolutePath
-                    val core = PhoneBridgeCore(secret, deviceName, stateDir)
+                    val dlDir = (getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir)
+                        .resolve("PhoneBridge")
+                        .apply { mkdirs() }
+                        .absolutePath
+                    val core = PhoneBridgeCore(secret, deviceName, stateDir, dlDir)
                     coreInstance = core
                     _uiState.value = _uiState.value.copy(
                         running = true,
@@ -133,18 +253,32 @@ class PhoneBridgeService : Service() {
                     secret.fill(0)
                 }
                 val core = coreInstance!!
+                val snap = _uiState.value
+                if (snap.batteryLevel >= 0) {
+                    core.reportBattery(snap.batteryLevel.toUInt(), snap.batteryCharging)
+                }
                 _uiState.value = _uiState.value.copy(
                     running = true,
                     online = core.isOnline(),
                     endpointId = core.endpointId(),
                     peers = core.listPeers(),
+                    transfers = core.listTransfers(),
                     statusMessage = "Online",
                 )
                 updateNotification("PhoneBridge active")
 
+                var tick = 0
                 while (isActive) {
-                    delay(3000L)
-                    refreshPeers()
+                    handleIncomingEvents(core.drainEvents())
+                    if (tick % 4 == 0) {
+                        refreshState()
+                        val st = _uiState.value
+                        if (st.batteryLevel >= 0) {
+                            core.reportBattery(st.batteryLevel.toUInt(), st.batteryCharging)
+                        }
+                    }
+                    tick++
+                    delay(500L)
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Core startup failed: ${t.message}")
@@ -157,25 +291,96 @@ class PhoneBridgeService : Service() {
         }
     }
 
+    private fun handleIncomingEvents(events: List<IncomingEvent>) {
+        for (ev in events) {
+            when (ev) {
+                is IncomingEvent.FindPhone -> {
+                    if (ev.active) {
+                        FindPhonePlayer.start(applicationContext)
+                        _uiState.value = _uiState.value.copy(findPhoneRinging = true)
+                    } else {
+                        stopFindPhone()
+                    }
+                }
+                is IncomingEvent.NotificationReply -> {
+                    PhoneBridgeNotificationListener.sendReply(ev.notifId, ev.replyText)
+                }
+                is IncomingEvent.NotificationDismiss -> {
+                    PhoneBridgeNotificationListener.dismiss(ev.notifId)
+                }
+                is IncomingEvent.MediaCommand -> {
+                    PhoneBridgeNotificationListener.dispatchMediaCommand(ev.action)
+                }
+                is IncomingEvent.DesktopMediaUpdated -> {
+                    _uiState.value = _uiState.value.copy(desktopMedia = ev.media)
+                }
+                is IncomingEvent.FileReceived -> {
+                    exportToPublicDownloads(ev.fileName, File(ev.savedPath))
+                    showFileNotification("File received", "Saved ${ev.fileName} to Downloads/PhoneBridge")
+                }
+            }
+        }
+    }
+
+    private fun exportToPublicDownloads(fileName: String, src: File) {
+        if (!src.exists()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/PhoneBridge")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+            runCatching {
+                resolver.openOutputStream(uri)?.use { out ->
+                    src.inputStream().use { inp -> inp.copyTo(out) }
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+        }
+    }
+
+    private fun showFileNotification(title: String, body: String) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, FILE_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notif = builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(202, notif)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterReceiver(batteryReceiver)
+        FindPhonePlayer.stop()
         scope.cancel()
         coreInstance?.stop()
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "PhoneBridge Connection",
-                NotificationManager.IMPORTANCE_LOW,
+            nm?.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "PhoneBridge Connection", NotificationManager.IMPORTANCE_LOW)
             )
-            nm?.createNotificationChannel(ch)
+            nm?.createNotificationChannel(
+                NotificationChannel(FILE_CHANNEL_ID, "PhoneBridge Transfers", NotificationManager.IMPORTANCE_DEFAULT)
+            )
         }
     }
 
@@ -206,4 +411,3 @@ class PhoneBridgeService : Service() {
         nm?.notify(NOTIF_ID, buildNotification(text))
     }
 }
-

@@ -1,7 +1,7 @@
-//! UniFFI bindings exposing `phonebridge-core` to the Android Kotlin app.
+//! UniFFI bindings exposing `phonebridge-core` Phase 1 + Phase 2 APIs to Android.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     path::PathBuf,
     sync::{
@@ -14,11 +14,18 @@ use std::{
 use async_trait::async_trait;
 use iroh::EndpointId;
 use phonebridge_core::{
-    DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, PROTOCOL_VERSION, PairedDevice,
-    PeerTrustStore, QrPayload,
+    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, PROTOCOL_VERSION,
+    PairedDevice, PeerTrustStore, QrPayload,
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
-    proto::{Body, Ping, Pong},
+    proto::{
+        BatteryStatus, Body, FileAccept, FileDone, MediaCommand, MediaState, NotificationDismiss,
+        NotificationPost, Ping, Pong,
+    },
+    transfer::{
+        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
+        stream_file_chunks,
+    },
 };
 use tokio::{
     runtime::Runtime,
@@ -66,6 +73,31 @@ impl From<anyhow::Error> for FfiError {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct CapabilityState {
+    pub ping: bool,
+    pub battery: bool,
+    pub notifications: bool,
+    pub media_control: bool,
+    pub find_phone: bool,
+    pub file_transfer: bool,
+    pub clipboard: bool,
+}
+
+impl From<&Capabilities> for CapabilityState {
+    fn from(c: &Capabilities) -> Self {
+        Self {
+            ping: c.ping,
+            battery: c.battery,
+            notifications: c.notifications,
+            media_control: c.media_control,
+            find_phone: c.find_phone,
+            file_transfer: c.file_transfer,
+            clipboard: c.clipboard,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct PeerInfo {
     pub endpoint_id: String,
     pub name: String,
@@ -73,6 +105,7 @@ pub struct PeerInfo {
     pub revoked: bool,
     pub connected: bool,
     pub link_kind: String,
+    pub capabilities: CapabilityState,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -81,6 +114,52 @@ pub struct PingResult {
     pub device_name: String,
     pub rtt_ms: u64,
     pub link_kind: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TransferInfo {
+    pub transfer_id: String,
+    pub direction: String,
+    pub file_name: String,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+    pub state: String,
+    pub saved_path: Option<String>,
+    pub error: Option<String>,
+}
+
+impl From<TransferStatus> for TransferInfo {
+    fn from(t: TransferStatus) -> Self {
+        Self {
+            transfer_id: t.transfer_id,
+            direction: t.direction,
+            file_name: t.file_name,
+            bytes_done: t.bytes_done,
+            total_bytes: t.total_bytes,
+            state: t.state,
+            saved_path: t.saved_path,
+            error: t.error,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DesktopMediaInfo {
+    pub player_name: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum IncomingEvent {
+    FindPhone { active: bool },
+    NotificationReply { notif_id: String, reply_text: String },
+    NotificationDismiss { notif_id: String },
+    FileReceived { file_name: String, saved_path: String },
+    MediaCommand { action: String },
+    DesktopMediaUpdated { media: DesktopMediaInfo },
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -162,6 +241,28 @@ impl FilePeerStore {
             Ok(false)
         }
     }
+
+    fn set_capability(&self, endpoint_id: &str, cap: &str, enabled: bool) -> Result<(), FfiError> {
+        let mut guard = self.devices.write().expect("peers lock");
+        let dev = guard.get_mut(endpoint_id).ok_or_else(|| FfiError::Msg {
+            msg: format!("unknown peer {endpoint_id}"),
+        })?;
+        match cap {
+            "ping" => dev.capabilities.ping = enabled,
+            "battery" => dev.capabilities.battery = enabled,
+            "notifications" => dev.capabilities.notifications = enabled,
+            "media_control" => dev.capabilities.media_control = enabled,
+            "find_phone" => dev.capabilities.find_phone = enabled,
+            "file_transfer" => dev.capabilities.file_transfer = enabled,
+            "clipboard" => dev.capabilities.clipboard = enabled,
+            _ => {
+                return Err(FfiError::Msg {
+                    msg: format!("unknown capability {cap}"),
+                });
+            }
+        }
+        self.persist_locked(&guard)
+    }
 }
 
 #[async_trait]
@@ -184,14 +285,29 @@ struct LivePeer {
 struct NodeInner {
     node: Arc<IrohNode>,
     store: Arc<FilePeerStore>,
+    downloads_dir: PathBuf,
     device_name: String,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
+    transfers: Arc<RwLock<HashMap<String, TransferStatus>>>,
+    incoming_rx: Arc<Mutex<HashMap<String, (EndpointId, IncomingFileReceiver)>>>,
+    pending_offers: Arc<Mutex<HashMap<String, oneshot::Sender<FileAccept>>>>,
+    pending_done: Arc<Mutex<HashMap<String, oneshot::Sender<FileDone>>>>,
+    events: std::sync::Mutex<VecDeque<IncomingEvent>>,
+    desktop_media: std::sync::RwLock<Option<DesktopMediaInfo>>,
     next_msg_id: AtomicU64,
     next_gen: AtomicU64,
 }
 
 impl NodeInner {
+    fn push_event(&self, ev: IncomingEvent) {
+        let mut q = self.events.lock().expect("events lock");
+        if q.len() >= 256 {
+            q.pop_front();
+        }
+        q.push_back(ev);
+    }
+
     async fn accept_loop(self: Arc<Self>) {
         while let Some(res) = self.node.accept_next(&*self.store, None).await {
             match res {
@@ -277,6 +393,16 @@ impl NodeInner {
     }
 
     async fn dispatch(&self, link: &Arc<IrohLink>, env: Envelope) {
+        let peer_id = link.remote_id();
+        let Some(dev) = self.store.get(&peer_id.to_string()) else {
+            link.close("unknown peer").await;
+            return;
+        };
+        if dev.revoked {
+            link.close("revoked").await;
+            return;
+        }
+
         match env.body {
             Some(Body::Ping(ping)) => {
                 let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
@@ -296,7 +422,239 @@ impl NodeInner {
                     let _ = tx.send(pong);
                 }
             }
+            Some(Body::FindPhone(fp)) if dev.capabilities.find_phone => {
+                self.push_event(IncomingEvent::FindPhone { active: fp.active });
+            }
+            Some(Body::NotificationReply(rep)) if dev.capabilities.notifications => {
+                self.push_event(IncomingEvent::NotificationReply {
+                    notif_id: rep.notif_id,
+                    reply_text: rep.reply_text,
+                });
+            }
+            Some(Body::NotificationDismiss(d)) if dev.capabilities.notifications => {
+                self.push_event(IncomingEvent::NotificationDismiss {
+                    notif_id: d.notif_id,
+                });
+            }
+            Some(Body::MediaCommand(cmd)) if dev.capabilities.media_control => {
+                self.push_event(IncomingEvent::MediaCommand { action: cmd.action });
+            }
+            Some(Body::MediaState(m)) if dev.capabilities.media_control => {
+                let info = DesktopMediaInfo {
+                    player_name: m.player_name,
+                    title: m.title,
+                    artist: m.artist,
+                    album: m.album,
+                    playing: m.playing,
+                };
+                *self.desktop_media.write().expect("media lock") = Some(info.clone());
+                self.push_event(IncomingEvent::DesktopMediaUpdated { media: info });
+            }
+            Some(Body::FileOffer(offer)) => {
+                let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                if !dev.capabilities.file_transfer {
+                    let reject = build_file_accept(
+                        msg_id,
+                        env.id,
+                        offer.transfer_id,
+                        false,
+                        0,
+                        "file_transfer capability disabled on phone".into(),
+                    );
+                    let _ = link.send_envelope(&reject).await;
+                    return;
+                }
+                match IncomingFileReceiver::prepare(&self.downloads_dir, &offer) {
+                    Ok((rx, resume_offset)) => {
+                        let status = TransferStatus {
+                            transfer_id: offer.transfer_id.clone(),
+                            direction: "receive".into(),
+                            file_name: rx.file_name().to_string(),
+                            bytes_done: resume_offset,
+                            total_bytes: rx.total_bytes(),
+                            state: "receiving".into(),
+                            saved_path: None,
+                            error: None,
+                        };
+                        self.transfers
+                            .write()
+                            .await
+                            .insert(offer.transfer_id.clone(), status);
+                        self.incoming_rx
+                            .lock()
+                            .await
+                            .insert(offer.transfer_id.clone(), (peer_id, rx));
+                        let accept = build_file_accept(
+                            msg_id,
+                            env.id,
+                            offer.transfer_id,
+                            true,
+                            resume_offset,
+                            String::new(),
+                        );
+                        let _ = link.send_envelope(&accept).await;
+                    }
+                    Err(err) => {
+                        let reject = build_file_accept(
+                            msg_id,
+                            env.id,
+                            offer.transfer_id,
+                            false,
+                            0,
+                            err.to_string(),
+                        );
+                        let _ = link.send_envelope(&reject).await;
+                    }
+                }
+            }
+            Some(Body::FileAccept(acc)) => {
+                if let Some(tx) = self.pending_offers.lock().await.remove(&acc.transfer_id) {
+                    let _ = tx.send(acc);
+                }
+            }
+            Some(Body::FileChunk(chunk)) => {
+                self.handle_file_chunk(link, peer_id, chunk.transfer_id, chunk.offset, &chunk.data)
+                    .await;
+            }
+            Some(Body::FileDone(done)) => {
+                if let Some(tx) = self.pending_done.lock().await.remove(&done.transfer_id) {
+                    let _ = tx.send(done);
+                }
+            }
             _ => {}
+        }
+    }
+
+    async fn handle_file_chunk(
+        &self,
+        link: &Arc<IrohLink>,
+        peer_id: EndpointId,
+        transfer_id: String,
+        offset: u64,
+        data: &[u8],
+    ) {
+        let mut rx_map = self.incoming_rx.lock().await;
+        let Some((owner, _)) = rx_map.get(&transfer_id) else {
+            return;
+        };
+        if *owner != peer_id {
+            return;
+        }
+        let write_res = {
+            let (_, rx) = rx_map.get_mut(&transfer_id).unwrap();
+            rx.write_chunk(offset, data)
+                .map(|done| (done, rx.total_bytes()))
+        };
+
+        match write_res {
+            Ok((bytes_done, total_bytes)) => {
+                if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                    st.bytes_done = bytes_done;
+                }
+                if bytes_done == total_bytes {
+                    let (_, rx) = rx_map.remove(&transfer_id).unwrap();
+                    drop(rx_map);
+                    let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    match rx.finalize() {
+                        Ok((saved_path, hash)) => {
+                            let file_name = saved_path
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("file")
+                                .to_string();
+                            let saved_str = saved_path.display().to_string();
+                            if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                                st.state = "completed".into();
+                                st.saved_path = Some(saved_str.clone());
+                            }
+                            self.push_event(IncomingEvent::FileReceived {
+                                file_name,
+                                saved_path: saved_str,
+                            });
+                            let done_env =
+                                build_file_done(msg_id, transfer_id, true, &hash, String::new());
+                            let _ = link.send_envelope(&done_env).await;
+                        }
+                        Err(err) => {
+                            if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                                st.state = "failed".into();
+                                st.error = Some(err.to_string());
+                            }
+                            let done_env = build_file_done(
+                                msg_id,
+                                transfer_id,
+                                false,
+                                &[0u8; 32],
+                                err.to_string(),
+                            );
+                            let _ = link.send_envelope(&done_env).await;
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                rx_map.remove(&transfer_id);
+                if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
+                    st.state = "failed".into();
+                    st.error = Some(err.to_string());
+                }
+                let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let done_env =
+                    build_file_done(msg_id, transfer_id, false, &[0u8; 32], err.to_string());
+                let _ = link.send_envelope(&done_env).await;
+            }
+        }
+    }
+
+    async fn get_or_connect(self: &Arc<Self>, peer_id: EndpointId) -> Result<Arc<IrohLink>, FfiError> {
+        if let Some(existing) = self
+            .peers
+            .read()
+            .await
+            .get(&peer_id)
+            .map(|p| p.link.clone())
+            .filter(|l| l.is_alive())
+        {
+            return Ok(existing);
+        }
+        let fresh = tokio::time::timeout(
+            Duration::from_secs(8),
+            self.node.connect_trusted(peer_id),
+        )
+        .await
+        .map_err(|_| FfiError::Msg {
+            msg: "connect timeout".into(),
+        })?
+        .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+        self.install_link(fresh.clone()).await;
+        Ok(fresh)
+    }
+
+    async fn broadcast_if(&self, pred: impl Fn(&Capabilities) -> bool, body: Body) {
+        let links: Vec<Arc<IrohLink>> = self
+            .peers
+            .read()
+            .await
+            .iter()
+            .filter(|(id, p)| {
+                p.link.is_alive()
+                    && self
+                        .store
+                        .get(&id.to_string())
+                        .is_some_and(|d| !d.revoked && pred(&d.capabilities))
+            })
+            .map(|(_, p)| p.link.clone())
+            .collect();
+
+        for link in links {
+            let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+            let env = Envelope {
+                version: PROTOCOL_VERSION,
+                id,
+                reply_to: 0,
+                body: Some(body.clone()),
+            };
+            let _ = link.send_envelope(&env).await;
         }
     }
 
@@ -316,34 +674,11 @@ impl NodeInner {
         let mut last_err = String::from("ping failed");
         for attempt in 0..2 {
             let link = if attempt == 0 {
-                if let Some(existing) = self
-                    .peers
-                    .read()
-                    .await
-                    .get(&peer_id)
-                    .map(|p| p.link.clone())
-                    .filter(|l| l.is_alive())
-                {
-                    existing
-                } else {
-                    match tokio::time::timeout(
-                        Duration::from_secs(8),
-                        self.node.connect_trusted(peer_id),
-                    )
-                    .await
-                    {
-                        Ok(Ok(fresh)) => {
-                            self.install_link(fresh.clone()).await;
-                            fresh
-                        }
-                        Ok(Err(e)) => {
-                            last_err = e.to_string();
-                            continue;
-                        }
-                        Err(_) => {
-                            last_err = "connect timeout".into();
-                            continue;
-                        }
+                match self.get_or_connect(peer_id).await {
+                    Ok(l) => l,
+                    Err(FfiError::Msg { msg }) => {
+                        last_err = msg;
+                        continue;
                     }
                 }
             } else {
@@ -414,6 +749,7 @@ pub struct PhoneBridgeCore {
     identity: DeviceIdentity,
     device_name: String,
     store: Arc<FilePeerStore>,
+    downloads_dir: PathBuf,
     inner: std::sync::Mutex<Option<Arc<NodeInner>>>,
     online: AtomicBool,
 }
@@ -425,6 +761,7 @@ impl PhoneBridgeCore {
         secret_blob: Vec<u8>,
         device_name: String,
         state_dir: String,
+        downloads_dir: String,
     ) -> Result<Arc<Self>, FfiError> {
         let identity = DeviceIdentity::from_secret_blob(&secret_blob)
             .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
@@ -439,6 +776,7 @@ impl PhoneBridgeCore {
             identity,
             device_name,
             store,
+            downloads_dir: PathBuf::from(downloads_dir),
             inner: std::sync::Mutex::new(None),
             online: AtomicBool::new(false),
         }))
@@ -459,6 +797,7 @@ impl PhoneBridgeCore {
         let identity = self.identity.clone();
         let name = self.device_name.clone();
         let store = self.store.clone();
+        let downloads_dir = self.downloads_dir.clone();
 
         let inner = self.rt.block_on(async move {
             let node = Arc::new(IrohNode::bind(identity, name.clone(), DeviceKind::Android).await?);
@@ -466,9 +805,16 @@ impl PhoneBridgeCore {
             let inner = Arc::new(NodeInner {
                 node,
                 store,
+                downloads_dir,
                 device_name: name,
                 peers: RwLock::new(HashMap::new()),
                 pending_pings: Mutex::new(HashMap::new()),
+                transfers: Arc::new(RwLock::new(HashMap::new())),
+                incoming_rx: Arc::new(Mutex::new(HashMap::new())),
+                pending_offers: Arc::new(Mutex::new(HashMap::new())),
+                pending_done: Arc::new(Mutex::new(HashMap::new())),
+                events: std::sync::Mutex::new(VecDeque::new()),
+                desktop_media: std::sync::RwLock::new(None),
                 next_msg_id: AtomicU64::new(1),
                 next_gen: AtomicU64::new(1),
             });
@@ -485,14 +831,7 @@ impl PhoneBridgeCore {
     }
 
     pub fn pair_with_qr(&self, qr_json: String) -> Result<PeerInfo, FfiError> {
-        let inner = self
-            .inner
-            .lock()
-            .expect("inner lock")
-            .clone()
-            .ok_or_else(|| FfiError::Msg {
-                msg: "core not started".into(),
-            })?;
+        let inner = self.require_inner()?;
         let qr = QrPayload::from_json(&qr_json).map_err(|e| FfiError::Msg { msg: e.to_string() })?;
 
         let (device, link) = self.rt.block_on(async {
@@ -509,49 +848,303 @@ impl PhoneBridgeCore {
             revoked: device.revoked,
             connected: link.is_alive(),
             link_kind: format!("{:?}", link.kind()),
+            capabilities: CapabilityState::from(&device.capabilities),
         })
     }
 
     pub fn ping_peer(&self, endpoint_id: Option<String>) -> Result<PingResult, FfiError> {
-        let inner = self
-            .inner
-            .lock()
-            .expect("inner lock")
-            .clone()
-            .ok_or_else(|| FfiError::Msg {
-                msg: "core not started".into(),
-            })?;
+        let inner = self.require_inner()?;
+        let target = resolve_peer(&inner.store, endpoint_id)?;
+        self.rt.block_on(inner.ping_with_recovery(target))
+    }
 
-        let target = match endpoint_id {
-            Some(id) => id.parse::<EndpointId>().map_err(|e| FfiError::Msg {
-                msg: e.to_string(),
-            })?,
-            None => {
-                let active: Vec<_> = inner
-                    .store
-                    .list()
-                    .into_iter()
-                    .filter(|d| !d.revoked)
-                    .collect();
-                match active.len() {
-                    1 => active[0]
-                        .parsed_endpoint_id()
-                        .map_err(|e| FfiError::Msg { msg: e.to_string() })?,
-                    0 => {
-                        return Err(FfiError::Msg {
-                            msg: "no paired devices".into(),
-                        });
+    pub fn report_battery(&self, level: u32, charging: bool) {
+        let Ok(inner) = self.require_inner() else {
+            return;
+        };
+        self.rt.block_on(inner.broadcast_if(
+            |c| c.battery,
+            Body::BatteryStatus(BatteryStatus {
+                level: level.min(100),
+                charging,
+            }),
+        ));
+    }
+
+    pub fn post_notification(
+        &self,
+        notif_id: String,
+        app_name: String,
+        title: String,
+        text: String,
+        posted_at_ms: i64,
+        can_reply: bool,
+        is_ongoing: bool,
+    ) {
+        let Ok(inner) = self.require_inner() else {
+            return;
+        };
+        self.rt.block_on(inner.broadcast_if(
+            |c| c.notifications,
+            Body::NotificationPost(NotificationPost {
+                notif_id,
+                app_name,
+                title,
+                text,
+                posted_at_ms,
+                can_reply,
+                is_ongoing,
+            }),
+        ));
+    }
+
+    pub fn dismiss_notification(&self, notif_id: String) {
+        let Ok(inner) = self.require_inner() else {
+            return;
+        };
+        self.rt.block_on(inner.broadcast_if(
+            |c| c.notifications,
+            Body::NotificationDismiss(NotificationDismiss { notif_id }),
+        ));
+    }
+
+    pub fn send_media_state(
+        &self,
+        player_name: String,
+        title: String,
+        artist: String,
+        album: String,
+        playing: bool,
+        position_ms: i64,
+        duration_ms: i64,
+    ) {
+        let Ok(inner) = self.require_inner() else {
+            return;
+        };
+        self.rt.block_on(inner.broadcast_if(
+            |c| c.media_control,
+            Body::MediaState(MediaState {
+                player_name,
+                title,
+                artist,
+                album,
+                playing,
+                position_ms,
+                duration_ms,
+            }),
+        ));
+    }
+
+    pub fn send_media_command(
+        &self,
+        endpoint_id: Option<String>,
+        action: String,
+    ) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let target = resolve_peer(&inner.store, endpoint_id)?;
+        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
+            msg: "peer not paired".into(),
+        })?;
+        if !dev.capabilities.media_control {
+            return Err(FfiError::Msg {
+                msg: "media_control capability disabled".into(),
+            });
+        }
+        self.rt.block_on(async {
+            let link = inner.get_or_connect(target).await?;
+            let id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
+            let env = Envelope {
+                version: PROTOCOL_VERSION,
+                id,
+                reply_to: 0,
+                body: Some(Body::MediaCommand(MediaCommand { action })),
+            };
+            link.send_envelope(&env)
+                .await
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })
+        })
+    }
+
+    pub fn send_file(&self, endpoint_id: Option<String>, path: String) -> Result<String, FfiError> {
+        let inner = self.require_inner()?;
+        let target = resolve_peer(&inner.store, endpoint_id)?;
+        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
+            msg: "peer not paired".into(),
+        })?;
+        if dev.revoked {
+            return Err(FfiError::Msg {
+                msg: "peer is revoked".into(),
+            });
+        }
+        if !dev.capabilities.file_transfer {
+            return Err(FfiError::Msg {
+                msg: "Enable File Transfer capability on this device first".into(),
+            });
+        }
+
+        let transfer_id = format!("tx-{}", now_unix_ms());
+        let file_path = PathBuf::from(path);
+        let msg_id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let (offer_env, expected_hash, total_bytes, safe_name) =
+            build_file_offer(transfer_id.clone(), &file_path, msg_id)
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+
+        let tid_ret = transfer_id.clone();
+        self.rt.block_on(async move {
+            let link = inner.get_or_connect(target).await?;
+            inner.transfers.write().await.insert(
+                transfer_id.clone(),
+                TransferStatus {
+                    transfer_id: transfer_id.clone(),
+                    direction: "send".into(),
+                    file_name: safe_name,
+                    bytes_done: 0,
+                    total_bytes,
+                    state: "offering".into(),
+                    saved_path: Some(file_path.display().to_string()),
+                    error: None,
+                },
+            );
+
+            let (acc_tx, acc_rx) = oneshot::channel();
+            let (done_tx, done_rx) = oneshot::channel();
+            inner
+                .pending_offers
+                .lock()
+                .await
+                .insert(transfer_id.clone(), acc_tx);
+            inner
+                .pending_done
+                .lock()
+                .await
+                .insert(transfer_id.clone(), done_tx);
+
+            if let Err(err) = link.send_envelope(&offer_env).await {
+                inner.pending_offers.lock().await.remove(&transfer_id);
+                inner.pending_done.lock().await.remove(&transfer_id);
+                return Err(FfiError::Msg {
+                    msg: err.to_string(),
+                });
+            }
+
+            tokio::spawn(async move {
+                let acc = match tokio::time::timeout(Duration::from_secs(15), acc_rx).await {
+                    Ok(Ok(a)) => a,
+                    _ => {
+                        inner.pending_offers.lock().await.remove(&transfer_id);
+                        inner.pending_done.lock().await.remove(&transfer_id);
+                        if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                            st.state = "failed".into();
+                            st.error = Some("offer timed out".into());
+                        }
+                        return;
                     }
-                    n => {
-                        return Err(FfiError::Msg {
-                            msg: format!("{n} paired devices; specify endpoint_id"),
-                        });
+                };
+                if !acc.accepted {
+                    inner.pending_done.lock().await.remove(&transfer_id);
+                    if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                        st.state = "rejected".into();
+                        st.error = Some(acc.reason);
+                    }
+                    return;
+                }
+                if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                    st.state = "sending".into();
+                    st.bytes_done = acc.resume_offset;
+                }
+
+                let transfers = inner.transfers.clone();
+                let tid_prog = transfer_id.clone();
+                if let Err(err) = stream_file_chunks(
+                    &*link,
+                    &transfer_id,
+                    &file_path,
+                    acc.resume_offset,
+                    &inner.next_msg_id,
+                    move |done| {
+                        if let Ok(mut map) = transfers.try_write() {
+                            if let Some(st) = map.get_mut(&tid_prog) {
+                                st.bytes_done = done;
+                            }
+                        }
+                    },
+                )
+                .await
+                {
+                    inner.pending_done.lock().await.remove(&transfer_id);
+                    if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                        st.state = "failed".into();
+                        st.error = Some(err.to_string());
+                    }
+                    return;
+                }
+
+                match tokio::time::timeout(Duration::from_secs(30), done_rx).await {
+                    Ok(Ok(done)) if done.ok && done.blake3_hash == expected_hash.as_slice() => {
+                        if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                            st.bytes_done = total_bytes;
+                            st.state = "completed".into();
+                        }
+                    }
+                    Ok(Ok(done)) => {
+                        if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                            st.state = "failed".into();
+                            st.error = Some(done.reason);
+                        }
+                    }
+                    _ => {
+                        inner.pending_done.lock().await.remove(&transfer_id);
+                        if let Some(st) = inner.transfers.write().await.get_mut(&transfer_id) {
+                            st.state = "failed".into();
+                            st.error = Some("completion ack timed out".into());
+                        }
                     }
                 }
-            }
-        };
+            });
+            Ok(())
+        })?;
 
-        self.rt.block_on(inner.ping_with_recovery(target))
+        Ok(tid_ret)
+    }
+
+    pub fn list_transfers(&self) -> Vec<TransferInfo> {
+        let Ok(inner) = self.require_inner() else {
+            return Vec::new();
+        };
+        self.rt.block_on(async {
+            inner
+                .transfers
+                .read()
+                .await
+                .values()
+                .cloned()
+                .map(TransferInfo::from)
+                .collect()
+        })
+    }
+
+    pub fn drain_events(&self) -> Vec<IncomingEvent> {
+        let Ok(inner) = self.require_inner() else {
+            return Vec::new();
+        };
+        let mut q = inner.events.lock().expect("events lock");
+        q.drain(..).collect()
+    }
+
+    pub fn desktop_media(&self) -> Option<DesktopMediaInfo> {
+        let Ok(inner) = self.require_inner() else {
+            return None;
+        };
+        inner.desktop_media.read().expect("media lock").clone()
+    }
+
+    pub fn set_capability(
+        &self,
+        endpoint_id: String,
+        capability: String,
+        enabled: bool,
+    ) -> Result<(), FfiError> {
+        self.store.set_capability(&endpoint_id, &capability, enabled)
     }
 
     pub fn list_peers(&self) -> Vec<PeerInfo> {
@@ -578,6 +1171,7 @@ impl PhoneBridgeCore {
                         link_kind: live
                             .map(|p| format!("{:?}", p.link.kind()))
                             .unwrap_or_else(|| "Offline".into()),
+                        capabilities: CapabilityState::from(&d.capabilities),
                     }
                 })
                 .collect()
@@ -612,6 +1206,40 @@ impl PhoneBridgeCore {
                     peer.link.close("stopped").await;
                 }
             });
+        }
+    }
+}
+
+impl PhoneBridgeCore {
+    fn require_inner(&self) -> Result<Arc<NodeInner>, FfiError> {
+        self.inner
+            .lock()
+            .expect("inner lock")
+            .clone()
+            .ok_or_else(|| FfiError::Msg {
+                msg: "core not started".into(),
+            })
+    }
+}
+
+fn resolve_peer(store: &FilePeerStore, explicit: Option<String>) -> Result<EndpointId, FfiError> {
+    match explicit {
+        Some(id) => id
+            .parse::<EndpointId>()
+            .map_err(|e| FfiError::Msg { msg: e.to_string() }),
+        None => {
+            let active: Vec<_> = store.list().into_iter().filter(|d| !d.revoked).collect();
+            match active.len() {
+                1 => active[0]
+                    .parsed_endpoint_id()
+                    .map_err(|e| FfiError::Msg { msg: e.to_string() }),
+                0 => Err(FfiError::Msg {
+                    msg: "no paired devices".into(),
+                }),
+                n => Err(FfiError::Msg {
+                    msg: format!("{n} paired devices; specify endpoint_id"),
+                }),
+            }
         }
     }
 }
