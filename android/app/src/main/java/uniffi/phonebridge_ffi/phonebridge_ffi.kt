@@ -747,6 +747,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_peers(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_remote_commands(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_pair_with_qr(
@@ -755,15 +757,31 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_release_all_input(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_run_remote_command(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_linux(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_text(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_command(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_state(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_button(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_move(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_scroll(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
     ): Int
@@ -812,6 +830,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_peers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_remote_commands(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_transfers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_pair_with_qr(`ptr`: Long,`qrJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -820,15 +840,31 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_post_notification(`ptr`: Long,`notifId`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`postedAtMs`: Long,`canReply`: Byte,`isOngoing`: Byte,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_release_all_input(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_battery(`ptr`: Long,`level`: Int,`charging`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_revoke_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_run_remote_command(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`commandId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_clipboard(`ptr`: Long,`mimeType`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`sensitive`: Byte,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_linux(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`keycode`: Int,`pressed`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_text(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_command(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_media_state(`ptr`: Long,`playerName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`playing`: Byte,`positionMs`: Long,`durationMs`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_button(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`button`: Int,`pressed`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_move(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_scroll(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`vertical`: Byte,`delta`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`capability`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -978,6 +1014,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_peers() and 0xFFFF) != 12269) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_remote_commands() and 0xFFFF) != 24653) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers() and 0xFFFF) != 51092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -990,19 +1029,43 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification() and 0xFFFF) != 39221) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_release_all_input() and 0xFFFF) != 20448) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery() and 0xFFFF) != 21608) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer() and 0xFFFF) != 32893) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_run_remote_command() and 0xFFFF) != 65269) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard() and 0xFFFF) != 53783) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file() and 0xFFFF) != 25552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_linux() and 0xFFFF) != 43910) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_text() and 0xFFFF) != 61055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_command() and 0xFFFF) != 33271) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_media_state() and 0xFFFF) != 39757) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_button() and 0xFFFF) != 44941) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_move() and 0xFFFF) != 62194) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_scroll() and 0xFFFF) != 49499) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability() and 0xFFFF) != 25873) {
@@ -1246,6 +1309,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1452,6 +1538,8 @@ public interface PhoneBridgeCoreInterface {
     
     fun `listPeers`(): List<PeerInfo>
     
+    fun `listRemoteCommands`(): List<RemoteCommandSpecInfo>
+    
     fun `listTransfers`(): List<TransferInfo>
     
     fun `pairWithQr`(`qrJson`: kotlin.String): PeerInfo
@@ -1460,15 +1548,31 @@ public interface PhoneBridgeCoreInterface {
     
     fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean)
     
+    fun `releaseAllInput`(`endpointId`: kotlin.String?)
+    
     fun `reportBattery`(`level`: kotlin.UInt, `charging`: kotlin.Boolean)
     
     fun `revokePeer`(`endpointId`: kotlin.String)
     
+    fun `runRemoteCommand`(`endpointId`: kotlin.String?, `commandId`: kotlin.String)
+    
+    fun `sendClipboard`(`mimeType`: kotlin.String, `data`: kotlin.ByteArray, `sensitive`: kotlin.Boolean): kotlin.Boolean
+    
     fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String
+    
+    fun `sendKeyLinux`(`endpointId`: kotlin.String?, `keycode`: kotlin.UInt, `pressed`: kotlin.Boolean)
+    
+    fun `sendKeyText`(`endpointId`: kotlin.String?, `text`: kotlin.String)
     
     fun `sendMediaCommand`(`endpointId`: kotlin.String?, `action`: kotlin.String)
     
     fun `sendMediaState`(`playerName`: kotlin.String, `title`: kotlin.String, `artist`: kotlin.String, `album`: kotlin.String, `playing`: kotlin.Boolean, `positionMs`: kotlin.Long, `durationMs`: kotlin.Long)
+    
+    fun `sendPointerButton`(`endpointId`: kotlin.String?, `button`: kotlin.UInt, `pressed`: kotlin.Boolean)
+    
+    fun `sendPointerMove`(`endpointId`: kotlin.String?, `dx`: kotlin.Double, `dy`: kotlin.Double)
+    
+    fun `sendPointerScroll`(`endpointId`: kotlin.String?, `vertical`: kotlin.Boolean, `delta`: kotlin.Double)
     
     fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
     
@@ -1675,6 +1779,19 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     }
     
 
+    override fun `listRemoteCommands`(): List<RemoteCommandSpecInfo> {
+            return FfiConverterSequenceTypeRemoteCommandSpecInfo.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_remote_commands(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `listTransfers`(): List<TransferInfo> {
             return FfiConverterSequenceTypeTransferInfo.lift(
     callWithHandle {
@@ -1737,6 +1854,19 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
     
 
+    override fun `releaseAllInput`(`endpointId`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_release_all_input(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),_status)
+}
+    }
+    
+    
+
     override fun `reportBattery`(`level`: kotlin.UInt, `charging`: kotlin.Boolean)
         = 
     callWithHandle {
@@ -1766,6 +1896,37 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
 
     
+    @Throws(FfiException::class)override fun `runRemoteCommand`(`endpointId`: kotlin.String?, `commandId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_run_remote_command(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`commandId`),_status)
+}
+    }
+    
+    
+
+    override fun `sendClipboard`(`mimeType`: kotlin.String, `data`: kotlin.ByteArray, `sensitive`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_clipboard(
+        it,
+        
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterByteArray.lower(`data`),
+        FfiConverterBoolean.lower(`sensitive`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(FfiException::class)override fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -1779,6 +1940,35 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     }
     )
     }
+    
+
+    override fun `sendKeyLinux`(`endpointId`: kotlin.String?, `keycode`: kotlin.UInt, `pressed`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_linux(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterUInt.lower(`keycode`),
+        FfiConverterBoolean.lower(`pressed`),_status)
+}
+    }
+    
+    
+
+    override fun `sendKeyText`(`endpointId`: kotlin.String?, `text`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_text(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    
     
 
     
@@ -1810,6 +2000,51 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         FfiConverterBoolean.lower(`playing`),
         FfiConverterLong.lower(`positionMs`),
         FfiConverterLong.lower(`durationMs`),_status)
+}
+    }
+    
+    
+
+    override fun `sendPointerButton`(`endpointId`: kotlin.String?, `button`: kotlin.UInt, `pressed`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_button(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterUInt.lower(`button`),
+        FfiConverterBoolean.lower(`pressed`),_status)
+}
+    }
+    
+    
+
+    override fun `sendPointerMove`(`endpointId`: kotlin.String?, `dx`: kotlin.Double, `dy`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_move(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterDouble.lower(`dx`),
+        FfiConverterDouble.lower(`dy`),_status)
+}
+    }
+    
+    
+
+    override fun `sendPointerScroll`(`endpointId`: kotlin.String?, `vertical`: kotlin.Boolean, `delta`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_scroll(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterBoolean.lower(`vertical`),
+        FfiConverterDouble.lower(`delta`),_status)
 }
     }
     
@@ -1910,6 +2145,10 @@ data class CapabilityState (
     var `fileTransfer`: kotlin.Boolean
     , 
     var `clipboard`: kotlin.Boolean
+    , 
+    var `remoteInput`: kotlin.Boolean
+    , 
+    var `remoteCommands`: kotlin.Boolean
     
 ){
     
@@ -1933,6 +2172,8 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -1943,7 +2184,9 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.allocationSize(value.`mediaControl`) +
             FfiConverterBoolean.allocationSize(value.`findPhone`) +
             FfiConverterBoolean.allocationSize(value.`fileTransfer`) +
-            FfiConverterBoolean.allocationSize(value.`clipboard`)
+            FfiConverterBoolean.allocationSize(value.`clipboard`) +
+            FfiConverterBoolean.allocationSize(value.`remoteInput`) +
+            FfiConverterBoolean.allocationSize(value.`remoteCommands`)
     )
 
     override fun write(value: CapabilityState, buf: ByteBuffer) {
@@ -1954,6 +2197,8 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.write(value.`findPhone`, buf)
             FfiConverterBoolean.write(value.`fileTransfer`, buf)
             FfiConverterBoolean.write(value.`clipboard`, buf)
+            FfiConverterBoolean.write(value.`remoteInput`, buf)
+            FfiConverterBoolean.write(value.`remoteCommands`, buf)
     }
 }
 
@@ -2118,6 +2363,44 @@ public object FfiConverterTypePingResult: FfiConverterRustBuffer<PingResult> {
             FfiConverterString.write(value.`deviceName`, buf)
             FfiConverterULong.write(value.`rttMs`, buf)
             FfiConverterString.write(value.`linkKind`, buf)
+    }
+}
+
+
+
+data class RemoteCommandSpecInfo (
+    var `commandId`: kotlin.String
+    , 
+    var `label`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteCommandSpecInfo: FfiConverterRustBuffer<RemoteCommandSpecInfo> {
+    override fun read(buf: ByteBuffer): RemoteCommandSpecInfo {
+        return RemoteCommandSpecInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RemoteCommandSpecInfo) = (
+            FfiConverterString.allocationSize(value.`commandId`) +
+            FfiConverterString.allocationSize(value.`label`)
+    )
+
+    override fun write(value: RemoteCommandSpecInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`commandId`, buf)
+            FfiConverterString.write(value.`label`, buf)
     }
 }
 
@@ -2311,6 +2594,36 @@ sealed class IncomingEvent {
         companion object
     }
     
+    data class ClipboardUpdated(
+        val `mimeType`: kotlin.String, 
+        val `data`: kotlin.ByteArray) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RemoteCommandsUpdated(
+        val `commands`: List<uniffi.phonebridge_ffi.RemoteCommandSpecInfo>) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RemoteCommandResult(
+        val `commandId`: kotlin.String, 
+        val `ok`: kotlin.Boolean, 
+        val `message`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -2346,6 +2659,18 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 )
             6 -> IncomingEvent.DesktopMediaUpdated(
                 FfiConverterTypeDesktopMediaInfo.read(buf),
+                )
+            7 -> IncomingEvent.ClipboardUpdated(
+                FfiConverterString.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
+            8 -> IncomingEvent.RemoteCommandsUpdated(
+                FfiConverterSequenceTypeRemoteCommandSpecInfo.read(buf),
+                )
+            9 -> IncomingEvent.RemoteCommandResult(
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -2396,6 +2721,30 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 + FfiConverterTypeDesktopMediaInfo.allocationSize(value.`media`)
             )
         }
+        is IncomingEvent.ClipboardUpdated -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`mimeType`)
+                + FfiConverterByteArray.allocationSize(value.`data`)
+            )
+        }
+        is IncomingEvent.RemoteCommandsUpdated -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceTypeRemoteCommandSpecInfo.allocationSize(value.`commands`)
+            )
+        }
+        is IncomingEvent.RemoteCommandResult -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`commandId`)
+                + FfiConverterBoolean.allocationSize(value.`ok`)
+                + FfiConverterString.allocationSize(value.`message`)
+            )
+        }
     }
 
     override fun write(value: IncomingEvent, buf: ByteBuffer) {
@@ -2430,6 +2779,24 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
             is IncomingEvent.DesktopMediaUpdated -> {
                 buf.putInt(6)
                 FfiConverterTypeDesktopMediaInfo.write(value.`media`, buf)
+                Unit
+            }
+            is IncomingEvent.ClipboardUpdated -> {
+                buf.putInt(7)
+                FfiConverterString.write(value.`mimeType`, buf)
+                FfiConverterByteArray.write(value.`data`, buf)
+                Unit
+            }
+            is IncomingEvent.RemoteCommandsUpdated -> {
+                buf.putInt(8)
+                FfiConverterSequenceTypeRemoteCommandSpecInfo.write(value.`commands`, buf)
+                Unit
+            }
+            is IncomingEvent.RemoteCommandResult -> {
+                buf.putInt(9)
+                FfiConverterString.write(value.`commandId`, buf)
+                FfiConverterBoolean.write(value.`ok`, buf)
+                FfiConverterString.write(value.`message`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -2526,6 +2893,34 @@ public object FfiConverterSequenceTypePeerInfo: FfiConverterRustBuffer<List<Peer
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePeerInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRemoteCommandSpecInfo: FfiConverterRustBuffer<List<RemoteCommandSpecInfo>> {
+    override fun read(buf: ByteBuffer): List<RemoteCommandSpecInfo> {
+        val len = buf.getInt()
+        return List<RemoteCommandSpecInfo>(len) {
+            FfiConverterTypeRemoteCommandSpecInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RemoteCommandSpecInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRemoteCommandSpecInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RemoteCommandSpecInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRemoteCommandSpecInfo.write(it, buf)
         }
     }
 }

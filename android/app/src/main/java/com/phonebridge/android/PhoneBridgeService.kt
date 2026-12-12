@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -15,7 +16,9 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -34,6 +37,7 @@ import uniffi.phonebridge_ffi.IncomingEvent
 import uniffi.phonebridge_ffi.PeerInfo
 import uniffi.phonebridge_ffi.PhoneBridgeCore
 import uniffi.phonebridge_ffi.PingResult
+import uniffi.phonebridge_ffi.RemoteCommandSpecInfo
 import uniffi.phonebridge_ffi.TransferInfo
 import java.io.File
 
@@ -44,6 +48,9 @@ data class BridgeUiState(
     val peers: List<PeerInfo> = emptyList(),
     val transfers: List<TransferInfo> = emptyList(),
     val desktopMedia: DesktopMediaInfo? = null,
+    val remoteCommands: List<RemoteCommandSpecInfo> = emptyList(),
+    val shizukuRunning: Boolean = false,
+    val shizukuGranted: Boolean = false,
     val batteryLevel: Int = -1,
     val batteryCharging: Boolean = false,
     val findPhoneRinging: Boolean = false,
@@ -179,6 +186,68 @@ class PhoneBridgeService : Service() {
             _uiState.value = _uiState.value.copy(findPhoneRinging = false)
         }
 
+        fun syncClipboardNow(context: Context): Boolean {
+            val core = coreInstance ?: return false
+            val clip = ShizukuClipboardHelper.readCurrentClipboard(context) ?: return false
+            return core.sendClipboard(clip.mimeType, clip.data, clip.sensitive)
+        }
+
+        fun sendClipboardText(text: String): Boolean {
+            val core = coreInstance ?: return false
+            if (text.isEmpty()) return false
+            return core.sendClipboard("text/plain", text.toByteArray(Charsets.UTF_8), false)
+        }
+
+        fun sendPointerMove(dx: Double, dy: Double) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendPointerMove(null, dx, dy)
+            }
+        }
+
+        fun sendPointerButton(button: UInt, pressed: Boolean) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendPointerButton(null, button, pressed)
+            }
+        }
+
+        fun sendPointerScroll(vertical: Boolean, delta: Double) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendPointerScroll(null, vertical, delta)
+            }
+        }
+
+        fun sendKeyLinux(keycode: UInt, pressed: Boolean) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendKeyLinux(null, keycode, pressed)
+            }
+        }
+
+        fun sendKeyText(text: String) {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.sendKeyText(null, text)
+            }
+        }
+
+        fun releaseAllInput() {
+            val core = coreInstance ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+                core.releaseAllInput(null)
+            }
+        }
+
+        fun runRemoteCommand(commandId: String, onDone: (Result<Unit>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { core.runRemoteCommand(null, commandId) }
+                onDone(res)
+            }
+        }
+
         fun refreshState() {
             val core = coreInstance ?: return
             _uiState.value = _uiState.value.copy(
@@ -186,6 +255,9 @@ class PhoneBridgeService : Service() {
                 peers = core.listPeers(),
                 transfers = core.listTransfers(),
                 desktopMedia = core.desktopMedia(),
+                remoteCommands = core.listRemoteCommands(),
+                shizukuRunning = ShizukuClipboardHelper.isShizukuRunning(),
+                shizukuGranted = ShizukuClipboardHelper.hasShizukuPermission(),
             )
         }
 
@@ -203,6 +275,15 @@ class PhoneBridgeService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        scope.launch {
+            if (_uiState.value.peers.any { !it.revoked && it.capabilities.clipboard }) {
+                syncClipboardNow(applicationContext)
+            }
+        }
+    }
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -230,6 +311,10 @@ class PhoneBridgeService : Service() {
         }
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        mainHandler.post {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.addPrimaryClipChangedListener(clipListener)
+        }
 
         scope.launch {
             try {
@@ -277,6 +362,12 @@ class PhoneBridgeService : Service() {
                             core.reportBattery(st.batteryLevel.toUInt(), st.batteryCharging)
                         }
                     }
+                    if (tick % 2 == 0) {
+                        val st = _uiState.value
+                        if (st.shizukuGranted && st.peers.any { !it.revoked && it.connected && it.capabilities.clipboard }) {
+                            syncClipboardNow(applicationContext)
+                        }
+                    }
                     tick++
                     delay(500L)
                 }
@@ -317,6 +408,25 @@ class PhoneBridgeService : Service() {
                 is IncomingEvent.FileReceived -> {
                     exportToPublicDownloads(ev.fileName, File(ev.savedPath))
                     showFileNotification("File received", "Saved ${ev.fileName} to Downloads/PhoneBridge")
+                }
+                is IncomingEvent.ClipboardUpdated -> {
+                    mainHandler.post {
+                        runCatching {
+                            ShizukuClipboardHelper.applyIncomingClipboard(
+                                applicationContext,
+                                ev.mimeType,
+                                ev.data,
+                            )
+                        }
+                    }
+                }
+                is IncomingEvent.RemoteCommandsUpdated -> {
+                    _uiState.value = _uiState.value.copy(remoteCommands = ev.commands)
+                }
+                is IncomingEvent.RemoteCommandResult -> {
+                    _uiState.value = _uiState.value.copy(
+                        statusMessage = if (ev.ok) ev.message else "Command failed: ${ev.message}"
+                    )
                 }
             }
         }
@@ -367,6 +477,10 @@ class PhoneBridgeService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         unregisterReceiver(batteryReceiver)
+        mainHandler.post {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.removePrimaryClipChangedListener(clipListener)
+        }
         FindPhonePlayer.stop()
         scope.cancel()
         coreInstance?.stop()

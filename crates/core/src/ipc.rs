@@ -53,6 +53,15 @@ pub enum IpcRequest {
         endpoint_id: Option<String>,
         action: String,
     },
+    SendClipboardText {
+        endpoint_id: Option<String>,
+        text: String,
+    },
+    ListCommands,
+    RunCommand {
+        endpoint_id: Option<String>,
+        command_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +156,9 @@ pub enum IpcResponse {
     Media {
         phone: Option<MediaSummary>,
         desktop: Option<MediaSummary>,
+    },
+    Commands {
+        commands: Vec<crate::commands::AllowlistedCommand>,
     },
     Ok {
         message: String,

@@ -29,6 +29,13 @@ message Envelope {
 
     MediaState media_state = 50;
     MediaCommand media_command = 51;
+
+    ClipboardUpdate clipboard_update = 60;
+    PointerEvent pointer_event = 61;
+    KeyEvent key_event = 62;
+    RemoteCommandList remote_command_list = 63;
+    RemoteCommandExec remote_command_exec = 64;
+    RemoteCommandResult remote_command_result = 65;
   }
 }
 
@@ -136,4 +143,63 @@ message MediaState {
 
 message MediaCommand {
   string action = 1;
+}
+
+message ClipboardUpdate {
+  string origin_id = 1;
+  uint64 seq = 2;
+  string mime_type = 3;
+  bytes data = 4;
+  bytes blake3_hash = 5;
+  bool sensitive = 6;
+}
+
+enum PointerEventKind {
+  POINTER_EVENT_KIND_UNSPECIFIED = 0;
+  POINTER_EVENT_KIND_MOVE_REL = 1;
+  POINTER_EVENT_KIND_BUTTON = 2;
+  POINTER_EVENT_KIND_AXIS_VERTICAL = 3;
+  POINTER_EVENT_KIND_AXIS_HORIZONTAL = 4;
+}
+
+message PointerEvent {
+  PointerEventKind kind = 1;
+  double dx = 2;
+  double dy = 3;
+  uint32 button = 4;
+  bool pressed = 5;
+  double delta = 6;
+}
+
+enum KeyEventKind {
+  KEY_EVENT_KIND_UNSPECIFIED = 0;
+  KEY_EVENT_KIND_KEY_LINUX = 1;
+  KEY_EVENT_KIND_UTF8_TEXT = 2;
+  KEY_EVENT_KIND_RELEASE_ALL = 3;
+}
+
+message KeyEvent {
+  KeyEventKind kind = 1;
+  uint32 keycode = 2;
+  bool pressed = 3;
+  string text = 4;
+}
+
+message RemoteCommandSpec {
+  string command_id = 1;
+  string label = 2;
+}
+
+message RemoteCommandList {
+  repeated RemoteCommandSpec commands = 1;
+}
+
+message RemoteCommandExec {
+  string command_id = 1;
+}
+
+message RemoteCommandResult {
+  string command_id = 1;
+  bool ok = 2;
+  string message = 3;
 }

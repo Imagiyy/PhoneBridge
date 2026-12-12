@@ -66,6 +66,15 @@ enum Commands {
         action: String,
         endpoint_id: Option<String>,
     },
+    /// List locally allowlisted remote commands
+    Commands,
+    /// Run a locally allowlisted command by ID
+    RunCommand { command_id: String },
+    /// Push text clipboard update to paired device(s)
+    Clip {
+        text: String,
+        endpoint_id: Option<String>,
+    },
 }
 
 fn default_socket_path() -> PathBuf {
@@ -204,6 +213,11 @@ fn render_human(resp: IpcResponse) -> Result<()> {
             }
         }
         IpcResponse::Ok { message } => println!("{message}"),
+        IpcResponse::Commands { commands } => {
+            for c in commands {
+                println!("{:<18}  {}", c.id, c.label);
+            }
+        }
         IpcResponse::Error { message } => bail!("{message}"),
     }
     Ok(())
@@ -254,6 +268,12 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Commands::Commands => IpcRequest::ListCommands,
+        Commands::RunCommand { command_id } => IpcRequest::RunCommand {
+            endpoint_id: None,
+            command_id,
+        },
+        Commands::Clip { text, endpoint_id } => IpcRequest::SendClipboardText { endpoint_id, text },
     };
 
     let resp = send_ipc(&sock, &req).await?;

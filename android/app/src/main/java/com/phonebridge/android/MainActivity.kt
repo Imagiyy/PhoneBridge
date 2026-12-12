@@ -35,7 +35,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +86,7 @@ import kotlin.math.min
 
 class MainActivity : ComponentActivity() {
     private val pendingSharedUri = mutableStateOf<Uri?>(null)
+    private val pendingSharedText = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,7 +101,9 @@ class MainActivity : ComponentActivity() {
             PhoneBridgeTheme {
                 PhoneBridgeApp(
                     sharedUri = pendingSharedUri.value,
+                    sharedText = pendingSharedText.value,
                     onConsumeSharedUri = { pendingSharedUri.value = null },
+                    onConsumeSharedText = { pendingSharedText.value = null },
                 )
             }
         }
@@ -115,7 +122,14 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
-            if (uri != null) pendingSharedUri.value = uri
+            if (uri != null) {
+                pendingSharedUri.value = uri
+            } else {
+                val txt = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!txt.isNullOrEmpty()) {
+                    pendingSharedText.value = txt
+                }
+            }
         }
     }
 }
@@ -132,7 +146,12 @@ private fun copyToClipboard(context: Context, text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhoneBridgeApp(sharedUri: Uri?, onConsumeSharedUri: () -> Unit) {
+fun PhoneBridgeApp(
+    sharedUri: Uri?,
+    sharedText: String?,
+    onConsumeSharedUri: () -> Unit,
+    onConsumeSharedText: () -> Unit,
+) {
     val context = LocalContext.current
     val state by PhoneBridgeService.uiState.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
@@ -156,6 +175,16 @@ fun PhoneBridgeApp(sharedUri: Uri?, onConsumeSharedUri: () -> Unit) {
                 onSuccess = { "Transfer started" },
                 onFailure = { "Send failed: ${it.message}" },
             )
+        }
+    }
+
+    if (sharedText != null) {
+        val text = sharedText
+        onConsumeSharedText()
+        feedback = if (PhoneBridgeService.sendClipboardText(text)) {
+            "Shared text synced to clipboard"
+        } else {
+            "Enable Clipboard capability first"
         }
     }
 
@@ -242,7 +271,7 @@ fun PhoneBridgeApp(sharedUri: Uri?, onConsumeSharedUri: () -> Unit) {
             Column {
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                 NavigationBar(containerColor = BridgePalette.Sidebar) {
-                    val items = listOf("Overview", "Activity", "Files", "Devices")
+                    val items = listOf("Overview", "Activity", "Files", "Remote", "Devices")
                     items.forEachIndexed { idx, label ->
                         NavigationBarItem(
                             selected = tab == idx,
@@ -339,6 +368,21 @@ fun PhoneBridgeApp(sharedUri: Uri?, onConsumeSharedUri: () -> Unit) {
                     onOpenNotifListener = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     },
+                    onRequestShizuku = {
+                        ShizukuClipboardHelper.requestPermission()
+                        feedback = if (ShizukuClipboardHelper.isShizukuRunning()) {
+                            "Requested Shizuku permission"
+                        } else {
+                            "Start Shizuku first for background clipboard"
+                        }
+                    },
+                    onSyncClipboard = {
+                        feedback = if (PhoneBridgeService.syncClipboardNow(context)) {
+                            "Clipboard synced to PC"
+                        } else {
+                            "Nothing new to sync (or clipboard disabled)"
+                        }
+                    },
                 )
                 1 -> ActivityTab(
                     state = state,
@@ -361,7 +405,29 @@ fun PhoneBridgeApp(sharedUri: Uri?, onConsumeSharedUri: () -> Unit) {
                         }
                     },
                 )
-                3 -> DevicesTab(
+                3 -> RemoteTab(
+                    state = state,
+                    activePeer = activePeer,
+                    onEnableInput = { id ->
+                        PhoneBridgeService.setCapability(id, "remote_input", true) { res ->
+                            res.onFailure { feedback = "Failed: ${it.message}" }
+                        }
+                    },
+                    onEnableCommands = { id ->
+                        PhoneBridgeService.setCapability(id, "remote_commands", true) { res ->
+                            res.onFailure { feedback = "Failed: ${it.message}" }
+                        }
+                    },
+                    onRunCommand = { cmdId ->
+                        PhoneBridgeService.runRemoteCommand(cmdId) { res ->
+                            res.fold(
+                                onSuccess = { feedback = "Triggered $cmdId" },
+                                onFailure = { feedback = "Failed: ${it.message}" },
+                            )
+                        }
+                    },
+                )
+                4 -> DevicesTab(
                     state = state,
                     onScanQr = {
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -620,6 +686,8 @@ private fun OverviewTab(
     onAssociateCdm: () -> Unit,
     onAllowNotifPerm: () -> Unit,
     onOpenNotifListener: () -> Unit,
+    onRequestShizuku: () -> Unit,
+    onSyncClipboard: () -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -651,6 +719,7 @@ private fun OverviewTab(
                             AccentButton("+ Pair QR", onClick = onScanQr)
                             if (activePeer != null) {
                                 SubtleButton("Ping") { onPing(activePeer.endpointId) }
+                                SubtleButton("Sync clip", onClick = onSyncClipboard)
                             } else {
                                 SubtleButton("Paste", onClick = onPasteQr)
                             }
@@ -738,6 +807,18 @@ private fun OverviewTab(
                         onAction = onAllowNotifPerm,
                     )
                 }
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                PermissionRow(
+                    title = "Shizuku background clipboard",
+                    subtitle = when {
+                        state.shizukuGranted -> "Granted · background text + image sync active"
+                        state.shizukuRunning -> "Shizuku running · tap Grant to allow"
+                        else -> "Optional · enables background clipboard on Android 15+"
+                    },
+                    actionLabel = if (state.shizukuGranted) "Active" else "Grant",
+                    enabled = !state.shizukuGranted,
+                    onAction = onRequestShizuku,
+                )
             }
         }
     }
@@ -996,6 +1077,229 @@ private fun FilesTab(
 }
 
 @Composable
+private fun RemoteTab(
+    state: BridgeUiState,
+    activePeer: PeerInfo?,
+    onEnableInput: (String) -> Unit,
+    onEnableCommands: (String) -> Unit,
+    onRunCommand: (String) -> Unit,
+) {
+    var typedText by remember { mutableStateOf("") }
+
+    DisposableEffect(Unit) {
+        onDispose { PhoneBridgeService.releaseAllInput() }
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (activePeer != null && !activePeer.capabilities.remoteInput) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = BridgePalette.Amber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Remote input is off for ${activePeer.name}.",
+                            color = BridgePalette.Amber,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        SubtleButton("Enable") { onEnableInput(activePeer.endpointId) }
+                    }
+                }
+            }
+        }
+
+        item {
+            BridgeCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MicroHeader("TOUCHPAD")
+                    SubtleButton("Release keys") { PhoneBridgeService.releaseAllInput() }
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
+                        .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = {
+                                    PhoneBridgeService.sendPointerButton(272u, true)
+                                    PhoneBridgeService.sendPointerButton(272u, false)
+                                },
+                                onDoubleTap = {
+                                    PhoneBridgeService.sendPointerButton(273u, true)
+                                    PhoneBridgeService.sendPointerButton(273u, false)
+                                },
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                PhoneBridgeService.sendPointerMove(
+                                    (dragAmount.x * 1.4f).toDouble(),
+                                    (dragAmount.y * 1.4f).toDouble(),
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Drag to move cursor", color = BridgePalette.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Tap = left click · Double-tap = right click", color = BridgePalette.MutedInk, fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Left") {
+                            PhoneBridgeService.sendPointerButton(272u, true)
+                            PhoneBridgeService.sendPointerButton(272u, false)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Right") {
+                            PhoneBridgeService.sendPointerButton(273u, true)
+                            PhoneBridgeService.sendPointerButton(273u, false)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Scroll ▲") { PhoneBridgeService.sendPointerScroll(true, -15.0) }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Scroll ▼") { PhoneBridgeService.sendPointerScroll(true, 15.0) }
+                    }
+                }
+            }
+        }
+
+        item {
+            BridgeCard {
+                MicroHeader("KEYBOARD")
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = typedText,
+                        onValueChange = { typedText = it },
+                        placeholder = { Text("Type text to send...", fontSize = 13.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AccentButton("Send") {
+                        val txt = typedText
+                        if (txt.isNotEmpty()) {
+                            typedText = ""
+                            PhoneBridgeService.sendKeyText(txt)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val tapKey = { code: UInt ->
+                        PhoneBridgeService.sendKeyLinux(code, true)
+                        PhoneBridgeService.sendKeyLinux(code, false)
+                    }
+                    Box(Modifier.weight(1f)) { SubtleButton("Esc") { tapKey(1u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("Tab") { tapKey(15u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("Bksp") { tapKey(14u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("Enter") { tapKey(28u) } }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val tapKey = { code: UInt ->
+                        PhoneBridgeService.sendKeyLinux(code, true)
+                        PhoneBridgeService.sendKeyLinux(code, false)
+                    }
+                    Box(Modifier.weight(1f)) { SubtleButton("←") { tapKey(105u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("↑") { tapKey(103u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("↓") { tapKey(108u) } }
+                    Box(Modifier.weight(1f)) { SubtleButton("→") { tapKey(106u) } }
+                }
+            }
+        }
+
+        if (activePeer != null && !activePeer.capabilities.remoteCommands) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = BridgePalette.Amber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Remote commands are off for ${activePeer.name}.",
+                            color = BridgePalette.Amber,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        SubtleButton("Enable") { onEnableCommands(activePeer.endpointId) }
+                    }
+                }
+            }
+        }
+
+        item {
+            BridgeCard {
+                MicroHeader("ALLOWLISTED COMMANDS")
+                Spacer(Modifier.height(8.dp))
+                if (state.remoteCommands.isEmpty()) {
+                    Text(
+                        "No commands advertised yet. Enable 'Remote commands' on both devices.",
+                        color = BridgePalette.MutedInk,
+                        fontSize = 12.5.sp,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.remoteCommands.forEach { cmd ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(cmd.label, color = BridgePalette.Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                    Text(cmd.commandId, fontFamily = FontFamily.Monospace, color = BridgePalette.MutedInk, fontSize = 11.sp)
+                                }
+                                SubtleButton("Run") { onRunCommand(cmd.commandId) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DevicesTab(
     state: BridgeUiState,
     onScanQr: () -> Unit,
@@ -1092,6 +1396,24 @@ private fun DevicesTab(
                             subtitle = "Allow PC to ring this phone",
                             checked = peer.capabilities.findPhone,
                         ) { onToggleCap(peer.endpointId, "find_phone", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Clipboard sync",
+                            subtitle = "Share text and images",
+                            checked = peer.capabilities.clipboard,
+                        ) { onToggleCap(peer.endpointId, "clipboard", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Remote input",
+                            subtitle = "Touchpad & keyboard control PC",
+                            checked = peer.capabilities.remoteInput,
+                        ) { onToggleCap(peer.endpointId, "remote_input", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Remote commands",
+                            subtitle = "Allowlisted commands only",
+                            checked = peer.capabilities.remoteCommands,
+                        ) { onToggleCap(peer.endpointId, "remote_commands", it) }
                     }
                 }
             }

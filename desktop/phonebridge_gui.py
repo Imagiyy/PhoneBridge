@@ -1050,6 +1050,9 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("media_control", "Media control", "Play, pause and skip"),
             ("find_phone", "Find my phone", "Ring it from this PC"),
             ("battery", "Battery updates", "Show level and charging"),
+            ("clipboard", "Clipboard sync", "Share text and images"),
+            ("remote_input", "Remote input", "Phone touchpad and keyboard"),
+            ("remote_commands", "Remote commands", "Allowlisted actions only"),
         ]
         self.cap_switches: dict[str, Gtk.Switch] = {}
         for idx, (key, title_txt, sub_txt) in enumerate(cap_specs):

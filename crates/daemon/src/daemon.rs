@@ -17,12 +17,13 @@ use iroh::EndpointId;
 use phonebridge_core::{
     DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind, PROTOCOL_VERSION,
     PairingSession,
+    clipboard::ClipboardGuard,
     ipc::{ActivityEntry, DeviceStatus, IpcRequest, IpcResponse, MediaSummary, PeerBattery},
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
         Body, FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
-        NotificationReply, Ping, Pong,
+        NotificationReply, Ping, Pong, RemoteCommandList, RemoteCommandResult,
     },
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
@@ -39,6 +40,9 @@ use tracing::{info, warn};
 use zbus::Connection as DbusConnection;
 
 use crate::{
+    clipboard_wayland::{LocalClipboardClip, WaylandClipboardHandle, spawn_wayland_clipboard},
+    commands::CommandRegistry,
+    input_wayland::{VirtualInputHandle, spawn_virtual_input},
     mpris,
     notifications::{DesktopNotifEvent, NotificationBridge},
     store::DeviceStore,
@@ -58,6 +62,10 @@ pub struct DaemonState {
     downloads_dir: PathBuf,
     dbus: Option<DbusConnection>,
     notifications: Option<Arc<NotificationBridge>>,
+    clipboard_handle: Option<WaylandClipboardHandle>,
+    clipboard_guard: Arc<Mutex<ClipboardGuard>>,
+    virtual_input: Option<VirtualInputHandle>,
+    commands: Arc<CommandRegistry>,
     pairing_session: Mutex<Option<PairingSession>>,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
@@ -84,6 +92,7 @@ impl DaemonState {
     ) -> Result<(
         Arc<Self>,
         Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
     )> {
         let node = Arc::new(
             IrohNode::bind(identity.clone(), device_name.clone(), DeviceKind::Linux).await?,
@@ -99,6 +108,13 @@ impl DaemonState {
                 (None, None)
             }
         };
+        let (clipboard_handle, clip_rx) = match spawn_wayland_clipboard() {
+            Some((handle, rx)) => (Some(handle), Some(rx)),
+            None => (None, None),
+        };
+        let virtual_input = spawn_virtual_input();
+        let commands = Arc::new(CommandRegistry::load_default_location());
+        let origin_id = format!("linux-{}", now_unix_ms());
 
         let state = Arc::new(Self {
             identity,
@@ -108,6 +124,10 @@ impl DaemonState {
             downloads_dir,
             dbus,
             notifications,
+            clipboard_handle,
+            clipboard_guard: Arc::new(Mutex::new(ClipboardGuard::new(origin_id))),
+            virtual_input,
+            commands,
             pairing_session: Mutex::new(None),
             peers: RwLock::new(HashMap::new()),
             pending_pings: Mutex::new(HashMap::new()),
@@ -124,7 +144,7 @@ impl DaemonState {
             next_link_gen: AtomicU64::new(1),
         });
 
-        Ok((state, notif_rx))
+        Ok((state, notif_rx, clip_rx))
     }
 
     pub fn endpoint_id(&self) -> EndpointId {
@@ -151,6 +171,7 @@ impl DaemonState {
         self: Arc<Self>,
         sock_path: &Path,
         notif_rx: Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
+        clip_rx: Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
     ) -> Result<()> {
         if let Some(parent) = sock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -178,6 +199,11 @@ impl DaemonState {
 
         let mpris_state = self.clone();
         tokio::spawn(async move { mpris_state.mpris_sync_loop().await });
+
+        if let Some(rx) = clip_rx {
+            let clip_state = self.clone();
+            tokio::spawn(async move { clip_state.clipboard_event_loop(rx).await });
+        }
 
         loop {
             let (stream, _) = listener.accept().await?;
@@ -374,9 +400,67 @@ impl DaemonState {
         }
 
         let state = self.clone();
+        let cmd_state = self.clone();
+        tokio::spawn(async move {
+            let dev = cmd_state.store.get(&peer_id.to_string()).ok().flatten();
+            if dev.is_some_and(|d| d.capabilities.remote_commands) {
+                cmd_state.push_command_list(&peer_id).await;
+            }
+        });
         tokio::spawn(async move {
             state.reader_loop(peer_id, generation, link).await;
         });
+    }
+
+    async fn push_command_list(&self, peer_id: &EndpointId) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::RemoteCommandList(RemoteCommandList {
+                commands: self.commands.wire_specs(),
+            })),
+        };
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn clipboard_event_loop(
+        self: Arc<Self>,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>,
+    ) {
+        while let Some(clip) = rx.recv().await {
+            let update = {
+                let mut guard = self.clipboard_guard.lock().await;
+                guard.prepare_outgoing(&clip.mime_type, &clip.data, clip.sensitive)
+            };
+            let Some(update) = update else {
+                continue;
+            };
+            self.broadcast_clipboard(update).await;
+        }
+    }
+
+    async fn broadcast_clipboard(&self, update: phonebridge_core::proto::ClipboardUpdate) {
+        let Ok(devs) = self.store.list() else {
+            return;
+        };
+        for dev in devs {
+            if dev.revoked || !dev.capabilities.clipboard {
+                continue;
+            }
+            let Ok(peer_id) = dev.parsed_endpoint_id() else {
+                continue;
+            };
+            let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+            let env = Envelope {
+                version: PROTOCOL_VERSION,
+                id,
+                reply_to: 0,
+                body: Some(Body::ClipboardUpdate(update.clone())),
+            };
+            let _ = self.send_to_live_peer(&peer_id, &env).await;
+        }
     }
 
     async fn reader_loop(
@@ -393,6 +477,9 @@ impl DaemonState {
                     break;
                 }
             }
+        }
+        if let Some(ref input) = self.virtual_input {
+            input.release_all();
         }
         let mut guard = self.peers.write().await;
         if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
@@ -497,6 +584,57 @@ impl DaemonState {
                         warn!("MPRIS command failed: {err}");
                     }
                 }
+            }
+            Some(Body::ClipboardUpdate(update)) if dev.capabilities.clipboard => {
+                let accepted = {
+                    let mut guard = self.clipboard_guard.lock().await;
+                    guard
+                        .accept_incoming(&update)
+                        .map(|(m, d)| (m.to_string(), d.to_vec()))
+                };
+                if let Some((mime, bytes)) = accepted {
+                    if let Some(ref h) = self.clipboard_handle {
+                        if let Err(err) = h.set_selection(mime.clone(), bytes) {
+                            warn!("failed setting Wayland clipboard: {err}");
+                        } else {
+                            self.record_activity("clipboard", format!("Clipboard synced ({mime})"))
+                                .await;
+                        }
+                    }
+                }
+            }
+            Some(Body::PointerEvent(ev)) if dev.capabilities.remote_input => {
+                if let Some(ref input) = self.virtual_input {
+                    let _ = input.send_pointer(ev);
+                }
+            }
+            Some(Body::KeyEvent(ev)) if dev.capabilities.remote_input => {
+                if let Some(ref input) = self.virtual_input {
+                    let _ = input.send_key(ev);
+                }
+            }
+            Some(Body::RemoteCommandExec(exec)) => {
+                let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let (ok, message) = if !dev.capabilities.remote_commands {
+                    (false, "remote_commands capability disabled".into())
+                } else {
+                    self.commands.execute(&exec.command_id).await
+                };
+                if ok {
+                    self.record_activity("command", format!("Command: {}", exec.command_id))
+                        .await;
+                }
+                let res_env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id: msg_id,
+                    reply_to: env.id,
+                    body: Some(Body::RemoteCommandResult(RemoteCommandResult {
+                        command_id: exec.command_id,
+                        ok,
+                        message,
+                    })),
+                };
+                let _ = link.send_envelope(&res_env).await;
             }
             Some(Body::FileOffer(offer)) => {
                 let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
@@ -1026,9 +1164,16 @@ impl DaemonState {
                 capability,
                 enabled,
             } => match state.store.set_capability(&endpoint_id, &capability, enabled) {
-                Ok(()) => IpcResponse::Ok {
-                    message: format!("set {capability}={enabled} on {endpoint_id}"),
-                },
+                Ok(()) => {
+                    if capability == "remote_commands" && enabled {
+                        if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
+                            state.push_command_list(&parsed).await;
+                        }
+                    }
+                    IpcResponse::Ok {
+                        message: format!("set {capability}={enabled} on {endpoint_id}"),
+                    }
+                }
                 Err(e) => IpcResponse::Error {
                     message: e.to_string(),
                 },
@@ -1222,6 +1367,64 @@ impl DaemonState {
                     Err(e) => IpcResponse::Error {
                         message: e.to_string(),
                     },
+                }
+            }
+            IpcRequest::SendClipboardText { endpoint_id, text } => {
+                let update = {
+                    let mut guard = state.clipboard_guard.lock().await;
+                    guard.prepare_outgoing("text/plain", text.as_bytes(), false)
+                };
+                let Some(update) = update else {
+                    return IpcResponse::Ok {
+                        message: "clipboard skipped (empty, oversized, or duplicate)".into(),
+                    };
+                };
+                if let Some(ep) = endpoint_id {
+                    let Ok(target_id) = resolve_target_peer(&state.store, Some(ep)) else {
+                        return IpcResponse::Error {
+                            message: "unknown peer".into(),
+                        };
+                    };
+                    let dev = state.store.get(&target_id.to_string()).ok().flatten();
+                    if dev.as_ref().is_none_or(|d| !d.capabilities.clipboard) {
+                        return IpcResponse::Error {
+                            message: "clipboard capability disabled".into(),
+                        };
+                    }
+                    let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    let env = Envelope {
+                        version: PROTOCOL_VERSION,
+                        id,
+                        reply_to: 0,
+                        body: Some(Body::ClipboardUpdate(update)),
+                    };
+                    match state.send_to_live_peer(&target_id, &env).await {
+                        Ok(()) => IpcResponse::Ok {
+                            message: "clipboard sent".into(),
+                        },
+                        Err(e) => IpcResponse::Error {
+                            message: e.to_string(),
+                        },
+                    }
+                } else {
+                    state.broadcast_clipboard(update).await;
+                    IpcResponse::Ok {
+                        message: "clipboard broadcast".into(),
+                    }
+                }
+            }
+            IpcRequest::ListCommands => IpcResponse::Commands {
+                commands: state.commands.list().to_vec(),
+            },
+            IpcRequest::RunCommand {
+                endpoint_id: _,
+                command_id,
+            } => {
+                let (ok, message) = state.commands.execute(&command_id).await;
+                if ok {
+                    IpcResponse::Ok { message }
+                } else {
+                    IpcResponse::Error { message }
                 }
             }
         }

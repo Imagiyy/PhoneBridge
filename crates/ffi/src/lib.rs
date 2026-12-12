@@ -16,11 +16,14 @@ use iroh::EndpointId;
 use phonebridge_core::{
     Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, PROTOCOL_VERSION,
     PairedDevice, PeerTrustStore, QrPayload,
+    clipboard::ClipboardGuard,
+    commands::is_valid_command_id,
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        BatteryStatus, Body, FileAccept, FileDone, MediaCommand, MediaState, NotificationDismiss,
-        NotificationPost, Ping, Pong,
+        BatteryStatus, Body, FileAccept, FileDone, KeyEvent, KeyEventKind, MediaCommand, MediaState,
+        NotificationDismiss, NotificationPost, Ping, PointerEvent, PointerEventKind, Pong,
+        RemoteCommandExec,
     },
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
@@ -81,6 +84,8 @@ pub struct CapabilityState {
     pub find_phone: bool,
     pub file_transfer: bool,
     pub clipboard: bool,
+    pub remote_input: bool,
+    pub remote_commands: bool,
 }
 
 impl From<&Capabilities> for CapabilityState {
@@ -93,6 +98,8 @@ impl From<&Capabilities> for CapabilityState {
             find_phone: c.find_phone,
             file_transfer: c.file_transfer,
             clipboard: c.clipboard,
+            remote_input: c.remote_input,
+            remote_commands: c.remote_commands,
         }
     }
 }
@@ -152,6 +159,12 @@ pub struct DesktopMediaInfo {
     pub playing: bool,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteCommandSpecInfo {
+    pub command_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum IncomingEvent {
     FindPhone { active: bool },
@@ -160,6 +173,9 @@ pub enum IncomingEvent {
     FileReceived { file_name: String, saved_path: String },
     MediaCommand { action: String },
     DesktopMediaUpdated { media: DesktopMediaInfo },
+    ClipboardUpdated { mime_type: String, data: Vec<u8> },
+    RemoteCommandsUpdated { commands: Vec<RemoteCommandSpecInfo> },
+    RemoteCommandResult { command_id: String, ok: bool, message: String },
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -255,6 +271,8 @@ impl FilePeerStore {
             "find_phone" => dev.capabilities.find_phone = enabled,
             "file_transfer" => dev.capabilities.file_transfer = enabled,
             "clipboard" => dev.capabilities.clipboard = enabled,
+            "remote_input" => dev.capabilities.remote_input = enabled,
+            "remote_commands" => dev.capabilities.remote_commands = enabled,
             _ => {
                 return Err(FfiError::Msg {
                     msg: format!("unknown capability {cap}"),
@@ -295,6 +313,8 @@ struct NodeInner {
     pending_done: Arc<Mutex<HashMap<String, oneshot::Sender<FileDone>>>>,
     events: std::sync::Mutex<VecDeque<IncomingEvent>>,
     desktop_media: std::sync::RwLock<Option<DesktopMediaInfo>>,
+    clipboard_guard: std::sync::Mutex<ClipboardGuard>,
+    remote_commands: std::sync::RwLock<Vec<RemoteCommandSpecInfo>>,
     next_msg_id: AtomicU64,
     next_gen: AtomicU64,
 }
@@ -449,6 +469,36 @@ impl NodeInner {
                 };
                 *self.desktop_media.write().expect("media lock") = Some(info.clone());
                 self.push_event(IncomingEvent::DesktopMediaUpdated { media: info });
+            }
+            Some(Body::ClipboardUpdate(u)) if dev.capabilities.clipboard => {
+                let accepted = self
+                    .clipboard_guard
+                    .lock()
+                    .expect("clip guard")
+                    .accept_incoming(&u)
+                    .map(|(m, d)| (m.to_string(), d.to_vec()));
+                if let Some((mime_type, data)) = accepted {
+                    self.push_event(IncomingEvent::ClipboardUpdated { mime_type, data });
+                }
+            }
+            Some(Body::RemoteCommandList(list)) if dev.capabilities.remote_commands => {
+                let cmds: Vec<RemoteCommandSpecInfo> = list
+                    .commands
+                    .into_iter()
+                    .map(|c| RemoteCommandSpecInfo {
+                        command_id: c.command_id,
+                        label: c.label,
+                    })
+                    .collect();
+                *self.remote_commands.write().expect("cmds lock") = cmds.clone();
+                self.push_event(IncomingEvent::RemoteCommandsUpdated { commands: cmds });
+            }
+            Some(Body::RemoteCommandResult(res)) => {
+                self.push_event(IncomingEvent::RemoteCommandResult {
+                    command_id: res.command_id,
+                    ok: res.ok,
+                    message: res.message,
+                });
             }
             Some(Body::FileOffer(offer)) => {
                 let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
@@ -815,6 +865,11 @@ impl PhoneBridgeCore {
                 pending_done: Arc::new(Mutex::new(HashMap::new())),
                 events: std::sync::Mutex::new(VecDeque::new()),
                 desktop_media: std::sync::RwLock::new(None),
+                clipboard_guard: std::sync::Mutex::new(ClipboardGuard::new(format!(
+                    "android-{}",
+                    now_unix_ms()
+                ))),
+                remote_commands: std::sync::RwLock::new(Vec::new()),
                 next_msg_id: AtomicU64::new(1),
                 next_gen: AtomicU64::new(1),
             });
@@ -1138,6 +1193,151 @@ impl PhoneBridgeCore {
         inner.desktop_media.read().expect("media lock").clone()
     }
 
+    pub fn send_clipboard(&self, mime_type: String, data: Vec<u8>, sensitive: bool) -> bool {
+        let Ok(inner) = self.require_inner() else {
+            return false;
+        };
+        let update = inner
+            .clipboard_guard
+            .lock()
+            .expect("clip guard")
+            .prepare_outgoing(&mime_type, &data, sensitive);
+        let Some(update) = update else {
+            return false;
+        };
+        self.rt.block_on(
+            inner.broadcast_if(|c| c.clipboard, Body::ClipboardUpdate(update)),
+        );
+        true
+    }
+
+    pub fn send_pointer_move(&self, endpoint_id: Option<String>, dx: f64, dy: f64) {
+        self.send_input_if(
+            endpoint_id,
+            Body::PointerEvent(PointerEvent {
+                kind: PointerEventKind::MoveRel as i32,
+                dx,
+                dy,
+                button: 0,
+                pressed: false,
+                delta: 0.0,
+            }),
+        );
+    }
+
+    pub fn send_pointer_button(&self, endpoint_id: Option<String>, button: u32, pressed: bool) {
+        self.send_input_if(
+            endpoint_id,
+            Body::PointerEvent(PointerEvent {
+                kind: PointerEventKind::Button as i32,
+                dx: 0.0,
+                dy: 0.0,
+                button,
+                pressed,
+                delta: 0.0,
+            }),
+        );
+    }
+
+    pub fn send_pointer_scroll(&self, endpoint_id: Option<String>, vertical: bool, delta: f64) {
+        self.send_input_if(
+            endpoint_id,
+            Body::PointerEvent(PointerEvent {
+                kind: if vertical {
+                    PointerEventKind::AxisVertical as i32
+                } else {
+                    PointerEventKind::AxisHorizontal as i32
+                },
+                dx: 0.0,
+                dy: 0.0,
+                button: 0,
+                pressed: false,
+                delta,
+            }),
+        );
+    }
+
+    pub fn send_key_linux(&self, endpoint_id: Option<String>, keycode: u32, pressed: bool) {
+        self.send_input_if(
+            endpoint_id,
+            Body::KeyEvent(KeyEvent {
+                kind: KeyEventKind::KeyLinux as i32,
+                keycode,
+                pressed,
+                text: String::new(),
+            }),
+        );
+    }
+
+    pub fn send_key_text(&self, endpoint_id: Option<String>, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.send_input_if(
+            endpoint_id,
+            Body::KeyEvent(KeyEvent {
+                kind: KeyEventKind::Utf8Text as i32,
+                keycode: 0,
+                pressed: false,
+                text,
+            }),
+        );
+    }
+
+    pub fn release_all_input(&self, endpoint_id: Option<String>) {
+        self.send_input_if(
+            endpoint_id,
+            Body::KeyEvent(KeyEvent {
+                kind: KeyEventKind::ReleaseAll as i32,
+                keycode: 0,
+                pressed: false,
+                text: String::new(),
+            }),
+        );
+    }
+
+    pub fn list_remote_commands(&self) -> Vec<RemoteCommandSpecInfo> {
+        let Ok(inner) = self.require_inner() else {
+            return Vec::new();
+        };
+        inner.remote_commands.read().expect("cmds lock").clone()
+    }
+
+    pub fn run_remote_command(
+        &self,
+        endpoint_id: Option<String>,
+        command_id: String,
+    ) -> Result<(), FfiError> {
+        if !is_valid_command_id(&command_id) {
+            return Err(FfiError::Msg {
+                msg: "invalid command id".into(),
+            });
+        }
+        let inner = self.require_inner()?;
+        let target = resolve_peer(&inner.store, endpoint_id)?;
+        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
+            msg: "peer not paired".into(),
+        })?;
+        if !dev.capabilities.remote_commands {
+            return Err(FfiError::Msg {
+                msg: "remote_commands capability disabled".into(),
+            });
+        }
+        self.rt.block_on(async {
+            let link = inner.get_or_connect(target).await?;
+            let id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
+            let env = Envelope {
+                version: PROTOCOL_VERSION,
+                id,
+                reply_to: 0,
+                body: Some(Body::RemoteCommandExec(RemoteCommandExec { command_id })),
+            };
+            link.send_envelope(&env)
+                .await
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })
+        })
+    }
+
     pub fn set_capability(
         &self,
         endpoint_id: String,
@@ -1219,6 +1419,40 @@ impl PhoneBridgeCore {
             .ok_or_else(|| FfiError::Msg {
                 msg: "core not started".into(),
             })
+    }
+
+    fn send_input_if(&self, endpoint_id: Option<String>, body: Body) {
+        let Ok(inner) = self.require_inner() else {
+            return;
+        };
+        let Ok(target) = resolve_peer(&inner.store, endpoint_id) else {
+            return;
+        };
+        let Some(dev) = inner.store.get(&target.to_string()) else {
+            return;
+        };
+        if dev.revoked || !dev.capabilities.remote_input {
+            return;
+        }
+        self.rt.block_on(async {
+            let maybe_link = inner
+                .peers
+                .read()
+                .await
+                .get(&target)
+                .filter(|p| p.link.is_alive())
+                .map(|p| p.link.clone());
+            if let Some(link) = maybe_link {
+                let id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(body),
+                };
+                let _ = link.send_envelope(&env).await;
+            }
+        });
     }
 }
 

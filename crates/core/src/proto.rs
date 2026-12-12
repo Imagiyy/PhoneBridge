@@ -10,9 +10,11 @@ pub mod pb {
 }
 
 pub use pb::{
-    envelope::Body, BatteryStatus, DeviceKind, Envelope, Error as ProtoError, FileAccept,
-    FileChunk, FileDone, FileOffer, FindPhone, MediaCommand, MediaState, NotificationDismiss,
-    NotificationPost, NotificationReply, PairRequest, PairResponse, Ping, Pong,
+    envelope::Body, BatteryStatus, ClipboardUpdate, DeviceKind, Envelope, Error as ProtoError,
+    FileAccept, FileChunk, FileDone, FileOffer, FindPhone, KeyEvent, KeyEventKind, MediaCommand,
+    MediaState, NotificationDismiss, NotificationPost, NotificationReply, PairRequest,
+    PairResponse, Ping, PointerEvent, PointerEventKind, Pong, RemoteCommandExec,
+    RemoteCommandList, RemoteCommandResult, RemoteCommandSpec,
 };
 
 /// Wire protocol version for Phase 1+.
