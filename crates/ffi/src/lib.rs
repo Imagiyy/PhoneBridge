@@ -274,22 +274,11 @@ impl FilePeerStore {
         let dev = guard.get_mut(endpoint_id).ok_or_else(|| FfiError::Msg {
             msg: format!("unknown peer {endpoint_id}"),
         })?;
-        match cap {
-            "ping" => dev.capabilities.ping = enabled,
-            "battery" => dev.capabilities.battery = enabled,
-            "notifications" => dev.capabilities.notifications = enabled,
-            "media_control" => dev.capabilities.media_control = enabled,
-            "find_phone" => dev.capabilities.find_phone = enabled,
-            "file_transfer" => dev.capabilities.file_transfer = enabled,
-            "clipboard" => dev.capabilities.clipboard = enabled,
-            "remote_input" => dev.capabilities.remote_input = enabled,
-            "remote_commands" => dev.capabilities.remote_commands = enabled,
-            _ => {
-                return Err(FfiError::Msg {
-                    msg: format!("unknown capability {cap}"),
-                });
-            }
-        }
+        dev.capabilities
+            .set_by_name(cap, enabled)
+            .map_err(|_| FfiError::Msg {
+                msg: format!("unknown capability {cap}"),
+            })?;
         self.persist_locked(&guard)
     }
 }

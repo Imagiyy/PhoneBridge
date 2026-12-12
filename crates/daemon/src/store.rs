@@ -7,7 +7,7 @@ use std::{
     sync::Mutex,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use iroh::EndpointId;
 use phonebridge_core::{
@@ -119,23 +119,9 @@ impl DeviceStore {
         let mut dev = self
             .get(endpoint_id)?
             .ok_or_else(|| anyhow::anyhow!("unknown device {endpoint_id}"))?;
-        match cap {
-            "ping" => dev.capabilities.ping = enabled,
-            "battery" => dev.capabilities.battery = enabled,
-            "notifications" => dev.capabilities.notifications = enabled,
-            "media_control" => dev.capabilities.media_control = enabled,
-            "find_phone" => dev.capabilities.find_phone = enabled,
-            "clipboard" => dev.capabilities.clipboard = enabled,
-            "remote_input" => dev.capabilities.remote_input = enabled,
-            "screen_mirror" => dev.capabilities.screen_mirror = enabled,
-            "file_transfer" => dev.capabilities.file_transfer = enabled,
-            "filesystem_mount" => dev.capabilities.filesystem_mount = enabled,
-            "calls" => dev.capabilities.calls = enabled,
-            "sms" => dev.capabilities.sms = enabled,
-            "remote_commands" => dev.capabilities.remote_commands = enabled,
-            "adb_tunnel" => dev.capabilities.adb_tunnel = enabled,
-            _ => bail!("unknown capability '{cap}'"),
-        }
+        dev.capabilities
+            .set_by_name(cap, enabled)
+            .map_err(|_| anyhow::anyhow!("unknown capability '{cap}'"))?;
         self.upsert(&dev)
     }
 }

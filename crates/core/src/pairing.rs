@@ -75,6 +75,30 @@ impl Default for Capabilities {
     }
 }
 
+impl Capabilities {
+    /// Updates a named capability flag cleanly for both daemon and Android stores.
+    pub fn set_by_name(&mut self, cap: &str, enabled: bool) -> Result<(), &'static str> {
+        match cap {
+            "ping" => self.ping = enabled,
+            "battery" => self.battery = enabled,
+            "notifications" => self.notifications = enabled,
+            "media_control" => self.media_control = enabled,
+            "find_phone" => self.find_phone = enabled,
+            "clipboard" => self.clipboard = enabled,
+            "remote_input" => self.remote_input = enabled,
+            "screen_mirror" => self.screen_mirror = enabled,
+            "file_transfer" => self.file_transfer = enabled,
+            "filesystem_mount" => self.filesystem_mount = enabled,
+            "calls" => self.calls = enabled,
+            "sms" => self.sms = enabled,
+            "remote_commands" => self.remote_commands = enabled,
+            "adb_tunnel" => self.adb_tunnel = enabled,
+            _ => return Err("unknown capability"),
+        }
+        Ok(())
+    }
+}
+
 /// Persisted record for a paired peer device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairedDevice {
@@ -278,6 +302,26 @@ mod tests {
         assert!(!caps.sms);
         assert!(!caps.remote_commands);
         assert!(!caps.adb_tunnel);
+    }
+
+    #[test]
+    fn sets_every_capability_by_name() {
+        let mut caps = Capabilities::default();
+        for name in [
+            "clipboard",
+            "remote_input",
+            "screen_mirror",
+            "file_transfer",
+            "remote_commands",
+        ] {
+            caps.set_by_name(name, true).unwrap();
+        }
+        assert!(caps.clipboard);
+        assert!(caps.remote_input);
+        assert!(caps.screen_mirror);
+        assert!(caps.file_transfer);
+        assert!(caps.remote_commands);
+        assert!(caps.set_by_name("nonexistent", true).is_err());
     }
 
     #[test]
