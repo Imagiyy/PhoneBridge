@@ -37,11 +37,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1227,36 +1228,52 @@ private fun RemoteTab(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
+                        .height(195.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
                         .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
                         .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = {
-                                    PhoneBridgeService.sendPointerButton(272u, true)
-                                    PhoneBridgeService.sendPointerButton(272u, false)
-                                },
-                                onDoubleTap = {
-                                    PhoneBridgeService.sendPointerButton(273u, true)
-                                    PhoneBridgeService.sendPointerButton(273u, false)
-                                },
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                PhoneBridgeService.sendPointerMove(
-                                    (dragAmount.x * 1.4f).toDouble(),
-                                    (dragAmount.y * 1.4f).toDouble(),
-                                )
+                            awaitEachGesture {
+                                val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                firstDown.consume()
+                                val startTime = System.currentTimeMillis()
+                                var maxPointers = 1
+                                var totalMotion = 0.0
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (pressed.size > maxPointers) maxPointers = pressed.size
+                                    val primary = pressed.first()
+                                    val d = primary.positionChange()
+                                    primary.consume()
+                                    pressed.drop(1).forEach { it.consume() }
+                                    val stepDist = kotlin.math.hypot(d.x.toDouble(), d.y.toDouble())
+                                    if (stepDist > 0.2) {
+                                        totalMotion += stepDist
+                                        if (maxPointers >= 2) {
+                                            PhoneBridgeService.sendPointerScroll(true, (-d.y * 0.9).toDouble())
+                                        } else {
+                                            PhoneBridgeService.sendPointerMove(
+                                                (d.x * 1.65).toDouble(),
+                                                (d.y * 1.65).toDouble(),
+                                            )
+                                        }
+                                    }
+                                }
+                                val elapsed = System.currentTimeMillis() - startTime
+                                if (totalMotion < 14.0 && elapsed < 280L) {
+                                    val btn = if (maxPointers >= 2) 273u else 272u
+                                    PhoneBridgeService.sendPointerButton(btn, true)
+                                    PhoneBridgeService.sendPointerButton(btn, false)
+                                }
                             }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Drag to move cursor", color = BridgePalette.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("Tap = left click · Double-tap = right click", color = BridgePalette.MutedInk, fontSize = 11.sp)
+                        Text("Drag to move cursor · 2-finger scroll", color = BridgePalette.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Tap = left click · 2-finger tap = right click", color = BridgePalette.MutedInk, fontSize = 11.sp)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1271,16 +1288,22 @@ private fun RemoteTab(
                         }
                     }
                     Box(Modifier.weight(1f)) {
+                        SubtleButton("Mid") {
+                            PhoneBridgeService.sendPointerButton(274u, true)
+                            PhoneBridgeService.sendPointerButton(274u, false)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
                         SubtleButton("Right") {
                             PhoneBridgeService.sendPointerButton(273u, true)
                             PhoneBridgeService.sendPointerButton(273u, false)
                         }
                     }
                     Box(Modifier.weight(1f)) {
-                        SubtleButton("Scroll ▲") { PhoneBridgeService.sendPointerScroll(true, -15.0) }
+                        SubtleButton("▲") { PhoneBridgeService.sendPointerScroll(true, -15.0) }
                     }
                     Box(Modifier.weight(1f)) {
-                        SubtleButton("Scroll ▼") { PhoneBridgeService.sendPointerScroll(true, 15.0) }
+                        SubtleButton("▼") { PhoneBridgeService.sendPointerScroll(true, 15.0) }
                     }
                 }
             }
@@ -1368,10 +1391,14 @@ private fun RemoteTab(
         item {
             BridgeCard {
                 MicroHeader("ALLOWLISTED COMMANDS")
+                if (state.lastCommandFeedback.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(state.lastCommandFeedback, color = BridgePalette.Accent, fontSize = 12.sp)
+                }
                 Spacer(Modifier.height(8.dp))
                 if (state.remoteCommands.isEmpty()) {
                     Text(
-                        "No commands advertised yet. Enable 'Remote commands' on both devices.",
+                        "No commands received yet. Enable 'Remote commands' under Devices on BOTH your Phone and Desktop GUI.",
                         color = BridgePalette.MutedInk,
                         fontSize = 12.5.sp,
                     )

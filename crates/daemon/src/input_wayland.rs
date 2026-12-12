@@ -345,6 +345,7 @@ fn run_wayland_input(wake_rx: OwnedFd, cmd_rx: &std_mpsc::Receiver<InputCmd>) ->
     eq.roundtrip(&mut state)?;
     state.setup_devices(&qh);
     eq.roundtrip(&mut state)?;
+    eq.roundtrip(&mut state)?;
 
     if state.vptr.is_none() || state.vkbd.is_none() {
         anyhow::bail!("compositor lacks virtual pointer or virtual keyboard protocol");
@@ -712,7 +713,26 @@ xkb_keycodes "evdev" {
     <RCTL> = 105; <RALT> = 108; <LWIN> = 133; <RWIN> = 134;
     indicator 1 = "Caps Lock";
 };
-xkb_types "complete" { virtual_modifiers NumLock; };
+xkb_types "complete" {
+    virtual_modifiers NumLock;
+    type "ONE_LEVEL" {
+        modifiers= none;
+        level_name[Level1]= "Any";
+    };
+    type "TWO_LEVEL" {
+        modifiers= Shift;
+        map[Shift]= Level2;
+        level_name[Level1]= "Base";
+        level_name[Level2]= "Shift";
+    };
+    type "ALPHABETIC" {
+        modifiers= Shift+Lock;
+        map[Shift]= Level2;
+        map[Lock]= Level2;
+        level_name[Level1]= "Base";
+        level_name[Level2]= "Caps";
+    };
+};
 xkb_compatibility "complete" {
     interpret.useModMapMods= AnyLevel;
     interpret Shift_L+AnyOf(all) { action= SetMods(modifiers=Shift,clearLocks); };

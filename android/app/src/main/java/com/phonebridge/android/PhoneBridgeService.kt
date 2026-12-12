@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +67,7 @@ data class BridgeUiState(
     val phoneMedia: PhoneMediaState? = null,
     val recentNotifications: List<SyncedNotifSummary> = emptyList(),
     val remoteCommands: List<RemoteCommandSpecInfo> = emptyList(),
+    val lastCommandFeedback: String = "",
     val shizukuRunning: Boolean = false,
     val shizukuGranted: Boolean = false,
     val batteryLevel: Int = -1,
@@ -89,6 +91,17 @@ class PhoneBridgeService : Service() {
 
         @Volatile
         private var appInForeground: Boolean = false
+
+        private sealed class InputAction {
+            data class Move(val dx: Double, val dy: Double) : InputAction()
+            data class Button(val button: UInt, val pressed: Boolean) : InputAction()
+            data class Scroll(val vertical: Boolean, val delta: Double) : InputAction()
+            data class KeyLinux(val keycode: UInt, val pressed: Boolean) : InputAction()
+            data class KeyText(val text: String) : InputAction()
+            data object ReleaseAll : InputAction()
+        }
+
+        private val inputChannel = Channel<InputAction>(Channel.UNLIMITED)
 
         fun setAppForeground(inForeground: Boolean) {
             appInForeground = inForeground
@@ -236,45 +249,27 @@ class PhoneBridgeService : Service() {
         }
 
         fun sendPointerMove(dx: Double, dy: Double) {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.sendPointerMove(null, dx, dy)
-            }
+            inputChannel.trySend(InputAction.Move(dx, dy))
         }
 
         fun sendPointerButton(button: UInt, pressed: Boolean) {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.sendPointerButton(null, button, pressed)
-            }
+            inputChannel.trySend(InputAction.Button(button, pressed))
         }
 
         fun sendPointerScroll(vertical: Boolean, delta: Double) {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.sendPointerScroll(null, vertical, delta)
-            }
+            inputChannel.trySend(InputAction.Scroll(vertical, delta))
         }
 
         fun sendKeyLinux(keycode: UInt, pressed: Boolean) {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.sendKeyLinux(null, keycode, pressed)
-            }
+            inputChannel.trySend(InputAction.KeyLinux(keycode, pressed))
         }
 
         fun sendKeyText(text: String) {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.sendKeyText(null, text)
-            }
+            inputChannel.trySend(InputAction.KeyText(text))
         }
 
         fun releaseAllInput() {
-            val core = coreInstance ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                core.releaseAllInput(null)
-            }
+            inputChannel.trySend(InputAction.ReleaseAll)
         }
 
         fun runRemoteCommand(commandId: String, onDone: (Result<Unit>) -> Unit) {
@@ -390,6 +385,31 @@ class PhoneBridgeService : Service() {
                 updateNotification("PhoneBridge active")
                 PhoneBridgeNotificationListener.syncNow()
 
+                launch {
+                    while (isActive) {
+                        val first = inputChannel.receive()
+                        if (first is InputAction.Move) {
+                            var sumDx = first.dx
+                            var sumDy = first.dy
+                            var deferred: InputAction? = null
+                            while (true) {
+                                val next = inputChannel.tryReceive().getOrNull() ?: break
+                                if (next is InputAction.Move) {
+                                    sumDx += next.dx
+                                    sumDy += next.dy
+                                } else {
+                                    deferred = next
+                                    break
+                                }
+                            }
+                            core.sendPointerMove(null, sumDx, sumDy)
+                            if (deferred != null) dispatchInputAction(core, deferred)
+                        } else {
+                            dispatchInputAction(core, first)
+                        }
+                    }
+                }
+
                 var hadConnectedPeer = false
                 var tick = 0
                 while (isActive) {
@@ -423,6 +443,17 @@ class PhoneBridgeService : Service() {
                     statusMessage = "Error: ${t.message}",
                 )
             }
+        }
+    }
+
+    private fun dispatchInputAction(core: PhoneBridgeCore, action: InputAction) {
+        when (action) {
+            is InputAction.Move -> core.sendPointerMove(null, action.dx, action.dy)
+            is InputAction.Button -> core.sendPointerButton(null, action.button, action.pressed)
+            is InputAction.Scroll -> core.sendPointerScroll(null, action.vertical, action.delta)
+            is InputAction.KeyLinux -> core.sendKeyLinux(null, action.keycode, action.pressed)
+            is InputAction.KeyText -> core.sendKeyText(null, action.text)
+            is InputAction.ReleaseAll -> core.releaseAllInput(null)
         }
     }
 
@@ -469,7 +500,8 @@ class PhoneBridgeService : Service() {
                 }
                 is IncomingEvent.RemoteCommandResult -> {
                     _uiState.value = _uiState.value.copy(
-                        statusMessage = if (ev.ok) ev.message else "Command failed: ${ev.message}"
+                        lastCommandFeedback = if (ev.ok) ev.message else "Rejected: ${ev.message}",
+                        statusMessage = if (ev.ok) ev.message else "Command failed: ${ev.message}",
                     )
                 }
             }
