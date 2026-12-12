@@ -76,6 +76,42 @@ pub fn default_commands() -> Vec<AllowlistedCommand> {
             program: "systemctl".into(),
             args: vec!["suspend".into()],
         },
+        AllowlistedCommand {
+            id: "window_fullscreen".into(),
+            label: "Fullscreen window".into(),
+            program: "hyprctl".into(),
+            args: vec![
+                "dispatch".into(),
+                "hl.dsp.window.fullscreen({ mode = 0 })".into(),
+            ],
+        },
+        AllowlistedCommand {
+            id: "window_maximize".into(),
+            label: "Maximize window".into(),
+            program: "hyprctl".into(),
+            args: vec![
+                "dispatch".into(),
+                "hl.dsp.window.fullscreen({ mode = 1 })".into(),
+            ],
+        },
+        AllowlistedCommand {
+            id: "window_minimize".into(),
+            label: "Minimize window".into(),
+            program: "hyprctl".into(),
+            args: vec![
+                "dispatch".into(),
+                "hl.dsp.window.move({ workspace = 'special:minimized', silent = true })".into(),
+            ],
+        },
+        AllowlistedCommand {
+            id: "window_restore_minimized".into(),
+            label: "Toggle minimized".into(),
+            program: "hyprctl".into(),
+            args: vec![
+                "dispatch".into(),
+                "hl.dsp.workspace.toggle_special('minimized')".into(),
+            ],
+        },
     ]
 }
 
@@ -130,6 +166,15 @@ mod tests {
         assert_eq!(specs.len(), defs.len());
         assert_eq!(specs[0].command_id, "lock_screen");
         assert_eq!(specs[0].label, "Lock screen");
+        let ids: Vec<&str> = specs.iter().map(|s| s.command_id.as_str()).collect();
+        for expected in [
+            "window_fullscreen",
+            "window_maximize",
+            "window_minimize",
+            "window_restore_minimized",
+        ] {
+            assert!(ids.contains(&expected), "missing default command {expected}");
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,8 +33,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -86,6 +89,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.phonebridge_ffi.PeerInfo
@@ -162,6 +166,7 @@ fun PhoneBridgeApp(
     val context = LocalContext.current
     val state by PhoneBridgeService.uiState.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+    var touchpadFullscreen by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
     var showPasteDialog by remember { mutableStateOf(false) }
@@ -264,8 +269,18 @@ fun PhoneBridgeApp(
         feedback = if (cdmAssociated) "Companion device linked" else "CDM cancelled"
     }
 
-    Scaffold(
-        containerColor = BridgePalette.Base,
+    val onRunRemoteCommand: (String) -> Unit = { cmdId ->
+        PhoneBridgeService.runRemoteCommand(cmdId) { res ->
+            res.fold(
+                onSuccess = { feedback = "Triggered $cmdId" },
+                onFailure = { feedback = "Failed: ${it.message}" },
+            )
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = BridgePalette.Base,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -464,14 +479,8 @@ fun PhoneBridgeApp(
                             res.onFailure { feedback = "Failed: ${it.message}" }
                         }
                     },
-                    onRunCommand = { cmdId ->
-                        PhoneBridgeService.runRemoteCommand(cmdId) { res ->
-                            res.fold(
-                                onSuccess = { feedback = "Triggered $cmdId" },
-                                onFailure = { feedback = "Failed: ${it.message}" },
-                            )
-                        }
-                    },
+                    onRunCommand = onRunRemoteCommand,
+                    onExpandTouchpad = { touchpadFullscreen = true },
                 )
                 4 -> DevicesTab(
                     state = state,
@@ -496,6 +505,21 @@ fun PhoneBridgeApp(
                     },
                 )
             }
+        }
+        }
+
+        if (touchpadFullscreen) {
+            TouchpadFullscreenOverlay(
+                state = state,
+                activePeer = activePeer,
+                onEnableInput = { id ->
+                    PhoneBridgeService.setCapability(id, "remote_input", true) { res ->
+                        res.onFailure { feedback = "Failed: ${it.message}" }
+                    }
+                },
+                onRunCommand = onRunRemoteCommand,
+                onMinimize = { touchpadFullscreen = false },
+            )
         }
     }
 
@@ -641,8 +665,15 @@ private fun StatusPill(connected: Boolean, text: String) {
 }
 
 @Composable
-private fun SubtleButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SubtleButton(
+    text: String,
+    enabled: Boolean = true,
+    horizontalPadding: Dp = 14.dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     OutlinedButton(
+        modifier = modifier,
         enabled = enabled,
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
@@ -651,14 +682,25 @@ private fun SubtleButton(text: String, enabled: Boolean = true, onClick: () -> U
             contentColor = BridgePalette.Ink,
         ),
         border = BorderStroke(1.dp, BridgePalette.ButtonBorder),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
-        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = text,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun AccentButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun AccentButton(
+    text: String,
+    enabled: Boolean = true,
+    horizontalPadding: Dp = 14.dp,
+    onClick: () -> Unit,
+) {
     Button(
         enabled = enabled,
         onClick = onClick,
@@ -667,9 +709,15 @@ private fun AccentButton(text: String, enabled: Boolean = true, onClick: () -> U
             containerColor = BridgePalette.Accent,
             contentColor = BridgePalette.AccentDarkInk,
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
-        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = text,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1177,17 +1225,241 @@ private fun FilesTab(
 }
 
 @Composable
+private fun TouchpadSurface(
+    modifier: Modifier,
+    onActiveFingersChange: (Int) -> Unit,
+    onGestureNote: (String) -> Unit,
+) {
+    val hostView = LocalView.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
+            .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    firstDown.consume()
+                    val startTime = System.currentTimeMillis()
+                    var maxPointers = 1
+                    onActiveFingersChange(1)
+                    var totalMotion = 0.0
+                    var swipeDx = 0.0
+                    var swipeDy = 0.0
+                    var swipeFired = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            onActiveFingersChange(pressed.size)
+                            if (pressed.size > maxPointers) maxPointers = pressed.size
+                            var meanDx = 0.0
+                            var meanDy = 0.0
+                            pressed.forEach {
+                                val c = it.positionChange()
+                                meanDx += c.x
+                                meanDy += c.y
+                                it.consume()
+                            }
+                            meanDx /= pressed.size
+                            meanDy /= pressed.size
+                            val stepDist = kotlin.math.hypot(meanDx, meanDy)
+                            if (stepDist > 0.2) {
+                                totalMotion += stepDist
+                                when {
+                                    maxPointers >= 3 -> {
+                                        swipeDx += meanDx
+                                        swipeDy += meanDy
+                                        if (!swipeFired && kotlin.math.hypot(swipeDx, swipeDy) >= 55.0) {
+                                            swipeFired = true
+                                            onGestureNote(
+                                                if (kotlin.math.abs(swipeDx) >= kotlin.math.abs(swipeDy)) {
+                                                    if (swipeDx < 0) "3-finger swipe Left → Next workspace" else "3-finger swipe Right → Prev workspace"
+                                                } else {
+                                                    if (swipeDy < 0) "3-finger swipe Up → Window switcher" else "3-finger swipe Down → Launcher"
+                                                },
+                                            )
+                                            PhoneBridgeService.sendSwipeThree(swipeDx, swipeDy)
+                                        }
+                                    }
+                                    maxPointers == 2 -> {
+                                        if (kotlin.math.abs(meanDy) >= kotlin.math.abs(meanDx)) {
+                                            PhoneBridgeService.sendPointerScroll(true, -meanDy * 0.9)
+                                        } else {
+                                            PhoneBridgeService.sendPointerScroll(false, -meanDx * 0.9)
+                                        }
+                                    }
+                                    totalMotion >= 4.0 -> {
+                                        PhoneBridgeService.sendPointerMove(meanDx * 1.65, meanDy * 1.65)
+                                    }
+                                }
+                            }
+                        }
+                        val elapsed = System.currentTimeMillis() - startTime
+                        if (totalMotion < 14.0 && elapsed < 280L) {
+                            val btn = when {
+                                maxPointers >= 3 -> 274u
+                                maxPointers == 2 -> 273u
+                                else -> 272u
+                            }
+                            PhoneBridgeService.sendPointerButton(btn, true)
+                            PhoneBridgeService.sendPointerButton(btn, false)
+                        }
+                    } finally {
+                        onActiveFingersChange(0)
+                        hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("1-finger move · 2-finger scroll · 3-finger swipe", color = BridgePalette.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            Text("3-finger L/R = workspace · U/D = switcher/launcher", color = BridgePalette.MutedInk, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun TouchpadControls(onRunCommand: (String) -> Unit) {
+    val tapMouse: (UInt) -> Unit = { btn ->
+        PhoneBridgeService.sendPointerButton(btn, true)
+        PhoneBridgeService.sendPointerButton(btn, false)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SubtleButton("Left", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapMouse(272u) }
+        SubtleButton("Mid", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapMouse(274u) }
+        SubtleButton("Right", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapMouse(273u) }
+        SubtleButton("▲", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendPointerScroll(true, -15.0) }
+        SubtleButton("▼", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendPointerScroll(true, 15.0) }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SubtleButton("◀ WS", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendSwipeThree(120.0, 0.0) }
+        SubtleButton("WS ▶", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendSwipeThree(-120.0, 0.0) }
+        SubtleButton("Switch", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendSwipeThree(0.0, -120.0) }
+        SubtleButton("Launch", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { PhoneBridgeService.sendSwipeThree(0.0, 120.0) }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SubtleButton("Full", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { onRunCommand("window_fullscreen") }
+        SubtleButton("Max", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { onRunCommand("window_maximize") }
+        SubtleButton("Min", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { onRunCommand("window_minimize") }
+        SubtleButton("Restore", horizontalPadding = 4.dp, modifier = Modifier.weight(1f)) { onRunCommand("window_restore_minimized") }
+    }
+}
+
+@Composable
+private fun TouchpadFullscreenOverlay(
+    state: BridgeUiState,
+    activePeer: PeerInfo?,
+    onEnableInput: (String) -> Unit,
+    onRunCommand: (String) -> Unit,
+    onMinimize: () -> Unit,
+) {
+    var activeFingers by remember { mutableIntStateOf(0) }
+    var gestureNote by remember { mutableStateOf("") }
+
+    BackHandler { onMinimize() }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = BridgePalette.Base,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MicroHeader(
+                    if (activeFingers > 0) {
+                        "TOUCHPAD · $activeFingers FINGER${if (activeFingers > 1) "S" else ""}"
+                    } else {
+                        "TOUCHPAD · FULLSCREEN"
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SubtleButton("Release", horizontalPadding = 10.dp) { PhoneBridgeService.releaseAllInput() }
+                    AccentButton("Minimize", horizontalPadding = 12.dp) { onMinimize() }
+                }
+            }
+
+            if (activePeer != null && !activePeer.capabilities.remoteInput) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = BridgePalette.Amber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Remote input is off for ${activePeer.name}.",
+                            color = BridgePalette.Amber,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        SubtleButton("Enable", horizontalPadding = 10.dp) { onEnableInput(activePeer.endpointId) }
+                    }
+                }
+            }
+
+            if (gestureNote.isNotEmpty() || state.lastCommandFeedback.isNotEmpty()) {
+                val msg = state.lastCommandFeedback.ifEmpty { gestureNote }
+                val isErr = msg.startsWith("Rejected:")
+                Text(
+                    text = msg,
+                    color = if (isErr) BridgePalette.Amber else BridgePalette.Accent,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            TouchpadSurface(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                onActiveFingersChange = { activeFingers = it },
+                onGestureNote = { gestureNote = it },
+            )
+
+            TouchpadControls(onRunCommand = onRunCommand)
+        }
+    }
+}
+
+@Composable
 private fun RemoteTab(
     state: BridgeUiState,
     activePeer: PeerInfo?,
     onEnableInput: (String) -> Unit,
     onEnableCommands: (String) -> Unit,
     onRunCommand: (String) -> Unit,
+    onExpandTouchpad: () -> Unit,
 ) {
     var typedText by remember { mutableStateOf("") }
     var activeFingers by remember { mutableIntStateOf(0) }
     var gestureNote by remember { mutableStateOf("") }
-    val hostView = LocalView.current
 
     DisposableEffect(Unit) {
         onDispose { PhoneBridgeService.releaseAllInput() }
@@ -1243,147 +1515,22 @@ private fun RemoteTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MicroHeader(if (activeFingers > 0) "TOUCHPAD · $activeFingers FINGER${if (activeFingers > 1) "S" else ""}" else "TOUCHPAD")
-                    SubtleButton("Release keys") { PhoneBridgeService.releaseAllInput() }
-                }
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(195.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
-                        .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                hostView.parent?.requestDisallowInterceptTouchEvent(true)
-                                val firstDown = awaitFirstDown(requireUnconsumed = false)
-                                firstDown.consume()
-                                val startTime = System.currentTimeMillis()
-                                var maxPointers = 1
-                                activeFingers = 1
-                                var totalMotion = 0.0
-                                var swipeDx = 0.0
-                                var swipeDy = 0.0
-                                var swipeFired = false
-                                try {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val pressed = event.changes.filter { it.pressed }
-                                        if (pressed.isEmpty()) break
-                                        activeFingers = pressed.size
-                                        if (pressed.size > maxPointers) maxPointers = pressed.size
-                                        var meanDx = 0.0
-                                        var meanDy = 0.0
-                                        pressed.forEach {
-                                            val c = it.positionChange()
-                                            meanDx += c.x
-                                            meanDy += c.y
-                                            it.consume()
-                                        }
-                                        meanDx /= pressed.size
-                                        meanDy /= pressed.size
-                                        val stepDist = kotlin.math.hypot(meanDx, meanDy)
-                                        if (stepDist > 0.2) {
-                                            totalMotion += stepDist
-                                            when {
-                                                maxPointers >= 3 -> {
-                                                    swipeDx += meanDx
-                                                    swipeDy += meanDy
-                                                    if (!swipeFired && kotlin.math.hypot(swipeDx, swipeDy) >= 55.0) {
-                                                        swipeFired = true
-                                                        gestureNote = if (kotlin.math.abs(swipeDx) >= kotlin.math.abs(swipeDy)) {
-                                                            if (swipeDx < 0) "3-finger swipe Left → Next workspace" else "3-finger swipe Right → Prev workspace"
-                                                        } else {
-                                                            if (swipeDy < 0) "3-finger swipe Up → Window switcher" else "3-finger swipe Down → Launcher"
-                                                        }
-                                                        PhoneBridgeService.sendSwipeThree(swipeDx, swipeDy)
-                                                    }
-                                                }
-                                                maxPointers == 2 -> {
-                                                    if (kotlin.math.abs(meanDy) >= kotlin.math.abs(meanDx)) {
-                                                        PhoneBridgeService.sendPointerScroll(true, -meanDy * 0.9)
-                                                    } else {
-                                                        PhoneBridgeService.sendPointerScroll(false, -meanDx * 0.9)
-                                                    }
-                                                }
-                                                totalMotion >= 4.0 -> {
-                                                    PhoneBridgeService.sendPointerMove(meanDx * 1.65, meanDy * 1.65)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    val elapsed = System.currentTimeMillis() - startTime
-                                    if (totalMotion < 14.0 && elapsed < 280L) {
-                                        val btn = when {
-                                            maxPointers >= 3 -> 274u
-                                            maxPointers == 2 -> 273u
-                                            else -> 272u
-                                        }
-                                        PhoneBridgeService.sendPointerButton(btn, true)
-                                        PhoneBridgeService.sendPointerButton(btn, false)
-                                    }
-                                } finally {
-                                    activeFingers = 0
-                                    hostView.parent?.requestDisallowInterceptTouchEvent(false)
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("1-finger move · 2-finger scroll · 3-finger swipe", color = BridgePalette.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                        Text("3-finger L/R = workspace · U/D = switcher/launcher", color = BridgePalette.MutedInk, fontSize = 11.sp)
+                    Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                        MicroHeader(if (activeFingers > 0) "TOUCHPAD · $activeFingers FINGER${if (activeFingers > 1) "S" else ""}" else "TOUCHPAD")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SubtleButton("Release", horizontalPadding = 10.dp) { PhoneBridgeService.releaseAllInput() }
+                        SubtleButton("Fullscreen", horizontalPadding = 10.dp) { onExpandTouchpad() }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("Left") {
-                            PhoneBridgeService.sendPointerButton(272u, true)
-                            PhoneBridgeService.sendPointerButton(272u, false)
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("Mid") {
-                            PhoneBridgeService.sendPointerButton(274u, true)
-                            PhoneBridgeService.sendPointerButton(274u, false)
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("Right") {
-                            PhoneBridgeService.sendPointerButton(273u, true)
-                            PhoneBridgeService.sendPointerButton(273u, false)
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("▲") { PhoneBridgeService.sendPointerScroll(true, -15.0) }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("▼") { PhoneBridgeService.sendPointerScroll(true, 15.0) }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("◀ WS") { PhoneBridgeService.sendSwipeThree(120.0, 0.0) }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("WS ▶") { PhoneBridgeService.sendSwipeThree(-120.0, 0.0) }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("Switch") { PhoneBridgeService.sendSwipeThree(0.0, -120.0) }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SubtleButton("Launch") { PhoneBridgeService.sendSwipeThree(0.0, 120.0) }
-                    }
-                }
+                TouchpadSurface(
+                    modifier = Modifier.fillMaxWidth().height(195.dp),
+                    onActiveFingersChange = { activeFingers = it },
+                    onGestureNote = { gestureNote = it },
+                )
+                Spacer(Modifier.height(10.dp))
+                TouchpadControls(onRunCommand = onRunCommand)
                 if (gestureNote.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(gestureNote, color = BridgePalette.Accent, fontSize = 11.5.sp)
