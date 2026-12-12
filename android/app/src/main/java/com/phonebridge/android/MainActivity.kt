@@ -3,6 +3,7 @@ package com.phonebridge.android
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,12 +77,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import uniffi.phonebridge_ffi.PeerInfo
 import kotlin.math.min
 
@@ -161,7 +166,42 @@ fun PhoneBridgeApp(
     var pastedQr by remember { mutableStateOf("") }
     var revokeTarget by remember { mutableStateOf<PeerInfo?>(null) }
     var cdmAssociated by remember { mutableStateOf(CdmHelper.hasAssociations(context)) }
-    val notifEnabled = PhoneBridgeNotificationListener.isEnabled(context)
+    var notifEnabled by remember { mutableStateOf(PhoneBridgeNotificationListener.isEnabled(context)) }
+    var notifPermGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                PhoneBridgeService.setAppForeground(true)
+                cdmAssociated = CdmHelper.hasAssociations(context)
+                val listenerOn = PhoneBridgeNotificationListener.isEnabled(context)
+                notifEnabled = listenerOn
+                notifPermGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (listenerOn) {
+                    runCatching {
+                        NotificationListenerService.requestRebind(
+                            ComponentName(context, PhoneBridgeNotificationListener::class.java),
+                        )
+                    }
+                    PhoneBridgeNotificationListener.syncNow()
+                }
+                PhoneBridgeService.refreshState()
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                PhoneBridgeService.setAppForeground(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     val activePeer = state.peers.firstOrNull { !it.revoked }
 
@@ -190,7 +230,10 @@ fun PhoneBridgeApp(
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        notifPermGranted = granted
+        feedback = if (granted) "Notification permission granted" else "Notification permission denied"
+    }
 
     val cameraPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -331,6 +374,7 @@ fun PhoneBridgeApp(
                     activePeer = activePeer,
                     cdmAssociated = cdmAssociated,
                     notifListenerEnabled = notifEnabled,
+                    notifPermGranted = notifPermGranted,
                     onScanQr = {
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         if (hasCam) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
@@ -679,6 +723,7 @@ private fun OverviewTab(
     activePeer: PeerInfo?,
     cdmAssociated: Boolean,
     notifListenerEnabled: Boolean,
+    notifPermGranted: Boolean,
     onScanQr: () -> Unit,
     onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
@@ -786,8 +831,8 @@ private fun OverviewTab(
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                 PermissionRow(
                     title = "Notification listener",
-                    subtitle = if (notifListenerEnabled) "Active · mirroring alerts" else "Needed for notification sync",
-                    actionLabel = if (notifListenerEnabled) "Open" else "Enable",
+                    subtitle = if (notifListenerEnabled) "Active · mirroring alerts & phone media" else "Needed for notification & media sync",
+                    actionLabel = if (notifListenerEnabled) "Active" else "Enable",
                     onAction = onOpenNotifListener,
                 )
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
@@ -802,8 +847,9 @@ private fun OverviewTab(
                     HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                     PermissionRow(
                         title = "Post notifications",
-                        subtitle = "Required for foreground service & alerts",
-                        actionLabel = "Grant",
+                        subtitle = if (notifPermGranted) "Granted · alerts enabled" else "Required for foreground service & alerts",
+                        actionLabel = if (notifPermGranted) "Granted" else "Grant",
+                        enabled = !notifPermGranted,
                         onAction = onAllowNotifPerm,
                     )
                 }
@@ -910,21 +956,73 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
         }
 
         item {
+            val pm = state.phoneMedia
             BridgeCard {
-                MicroHeader("DEVICE TELEMETRY")
-                Spacer(Modifier.height(8.dp))
-                val bText = if (state.batteryLevel in 0..100) {
-                    "${state.batteryLevel}% (${if (state.batteryCharging) "Charging" else "On battery"})"
-                } else {
-                    "Reading battery..."
-                }
-                Text("Battery synced to PC: $bText", fontSize = 13.sp, color = BridgePalette.Ink)
+                MicroHeader("PHONE MEDIA (MIRRORED TO PC)")
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Phone notifications and media playback mirror automatically when capabilities are enabled.",
-                    fontSize = 12.sp,
-                    color = BridgePalette.MutedInk,
+                    text = pm?.title?.ifBlank { null } ?: "Nothing playing on phone",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BridgePalette.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    text = if (pm != null) {
+                        val stLabel = if (pm.playing) "Playing" else "Paused"
+                        "${pm.artist.ifBlank { pm.playerName }} · $stLabel"
+                    } else {
+                        "Grant Notification listener so phone media shows up here and on PC"
+                    },
+                    fontSize = 12.5.sp,
+                    color = BridgePalette.MutedInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        item {
+            MicroHeader("SYNCED NOTIFICATIONS")
+        }
+
+        if (state.recentNotifications.isEmpty()) {
+            item {
+                BridgeCard {
+                    Text(
+                        "No notifications mirrored yet. New alerts will appear here and on your PC.",
+                        fontSize = 12.5.sp,
+                        color = BridgePalette.MutedInk,
+                    )
+                }
+            }
+        } else {
+            item {
+                BridgeCard(padding = PaddingValues(0.dp)) {
+                    state.recentNotifications.take(10).forEachIndexed { idx, n ->
+                        if (idx > 0) HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(
+                                text = if (n.title.isNotBlank()) "${n.appName} · ${n.title}" else n.appName,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BridgePalette.Ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (n.text.isNotBlank()) {
+                                Text(
+                                    text = n.text,
+                                    fontSize = 12.sp,
+                                    color = BridgePalette.MutedInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1034,12 +1132,12 @@ private fun FilesTab(
                             val sending = t.direction == "send"
                             val statusText = when (t.state) {
                                 "completed" -> if (sending) "Sent · verified" else "Received · verified"
-                                "failed" -> t.error ?: "Failed"
+                                "failed", "rejected" -> t.error ?: t.state
                                 else -> "${if (sending) "Sending" else "Receiving"} · $pct%"
                             }
                             val statusColor = when (t.state) {
                                 "completed" -> BridgePalette.Accent
-                                "failed" -> BridgePalette.Danger
+                                "failed", "rejected" -> BridgePalette.Danger
                                 else -> BridgePalette.MutedInk
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

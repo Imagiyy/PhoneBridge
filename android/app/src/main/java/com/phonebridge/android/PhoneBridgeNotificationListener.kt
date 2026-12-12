@@ -60,6 +60,10 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
         fun dispatchMediaCommand(action: String) {
             instance?.handleMediaCommand(action)
         }
+
+        fun syncNow() {
+            instance?.syncAllActive()
+        }
     }
 
     private var mediaSessionManager: MediaSessionManager? = null
@@ -90,6 +94,18 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
             mgr?.addOnActiveSessionsChangedListener(sessionsChangedListener, cn)
             updateControllers(mgr?.getActiveSessions(cn).orEmpty())
         }
+        syncAllActive()
+    }
+
+    private fun syncAllActive() {
+        runCatching {
+            activeNotifications?.forEach { onNotificationPosted(it) }
+        }
+        runCatching {
+            val mgr = mediaSessionManager ?: getSystemService(MediaSessionManager::class.java)
+            val cn = ComponentName(this, PhoneBridgeNotificationListener::class.java)
+            updateControllers(mgr?.getActiveSessions(cn).orEmpty())
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -109,9 +125,12 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val extras = notif.extras ?: Bundle.EMPTY
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val title = (extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString().orEmpty()
+        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT))?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return
 
         val appName = runCatching {
@@ -158,7 +177,9 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
 
     private fun updateControllers(controllers: List<MediaController>) {
         activeController?.unregisterCallback(sessionCallback)
-        activeController = controllers.firstOrNull()
+        activeController = controllers.firstOrNull {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING
+        } ?: controllers.firstOrNull()
         activeController?.registerCallback(sessionCallback)
         pushActiveMediaState()
     }

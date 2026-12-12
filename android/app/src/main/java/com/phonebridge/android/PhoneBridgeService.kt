@@ -1,5 +1,6 @@
 package com.phonebridge.android
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -41,6 +42,20 @@ import uniffi.phonebridge_ffi.RemoteCommandSpecInfo
 import uniffi.phonebridge_ffi.TransferInfo
 import java.io.File
 
+data class PhoneMediaState(
+    val playerName: String,
+    val title: String,
+    val artist: String,
+    val playing: Boolean,
+)
+
+data class SyncedNotifSummary(
+    val notifId: String,
+    val appName: String,
+    val title: String,
+    val text: String,
+)
+
 data class BridgeUiState(
     val running: Boolean = false,
     val online: Boolean = false,
@@ -48,6 +63,8 @@ data class BridgeUiState(
     val peers: List<PeerInfo> = emptyList(),
     val transfers: List<TransferInfo> = emptyList(),
     val desktopMedia: DesktopMediaInfo? = null,
+    val phoneMedia: PhoneMediaState? = null,
+    val recentNotifications: List<SyncedNotifSummary> = emptyList(),
     val remoteCommands: List<RemoteCommandSpecInfo> = emptyList(),
     val shizukuRunning: Boolean = false,
     val shizukuGranted: Boolean = false,
@@ -69,6 +86,13 @@ class PhoneBridgeService : Service() {
 
         @Volatile
         private var coreInstance: PhoneBridgeCore? = null
+
+        @Volatile
+        private var appInForeground: Boolean = false
+
+        fun setAppForeground(inForeground: Boolean) {
+            appInForeground = inForeground
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, PhoneBridgeService::class.java)
@@ -153,6 +177,11 @@ class PhoneBridgeService : Service() {
             canReply: Boolean,
             isOngoing: Boolean,
         ) {
+            val summary = SyncedNotifSummary(notifId, appName, title, text)
+            val prev = _uiState.value.recentNotifications.filterNot { it.notifId == notifId }
+            _uiState.value = _uiState.value.copy(
+                recentNotifications = (listOf(summary) + prev).take(15),
+            )
             val core = coreInstance ?: return
             CoroutineScope(Dispatchers.IO).launch {
                 core.postNotification(notifId, appName, title, text, postedAtMs, canReply, isOngoing)
@@ -160,6 +189,9 @@ class PhoneBridgeService : Service() {
         }
 
         fun dismissNotification(notifId: String) {
+            _uiState.value = _uiState.value.copy(
+                recentNotifications = _uiState.value.recentNotifications.filterNot { it.notifId == notifId },
+            )
             val core = coreInstance ?: return
             CoroutineScope(Dispatchers.IO).launch {
                 core.dismissNotification(notifId)
@@ -175,6 +207,9 @@ class PhoneBridgeService : Service() {
             positionMs: Long,
             durationMs: Long,
         ) {
+            _uiState.value = _uiState.value.copy(
+                phoneMedia = PhoneMediaState(playerName, title, artist, playing),
+            )
             val core = coreInstance ?: return
             CoroutineScope(Dispatchers.IO).launch {
                 core.sendMediaState(playerName, title, artist, album, playing, positionMs, durationMs)
@@ -188,7 +223,9 @@ class PhoneBridgeService : Service() {
 
         fun syncClipboardNow(context: Context): Boolean {
             val core = coreInstance ?: return false
-            val clip = ShizukuClipboardHelper.readCurrentClipboard(context) ?: return false
+            val km = context.getSystemService(KeyguardManager::class.java)
+            val foregroundUnlocked = appInForeground && (km?.isKeyguardLocked != true)
+            val clip = ShizukuClipboardHelper.readCurrentClipboard(context, foregroundUnlocked) ?: return false
             return core.sendClipboard(clip.mimeType, clip.data, clip.sensitive)
         }
 
@@ -351,13 +388,20 @@ class PhoneBridgeService : Service() {
                     statusMessage = "Online",
                 )
                 updateNotification("PhoneBridge active")
+                PhoneBridgeNotificationListener.syncNow()
 
+                var hadConnectedPeer = false
                 var tick = 0
                 while (isActive) {
                     handleIncomingEvents(core.drainEvents())
                     if (tick % 4 == 0) {
                         refreshState()
                         val st = _uiState.value
+                        val hasPeer = st.peers.any { !it.revoked && it.connected }
+                        if (hasPeer && !hadConnectedPeer) {
+                            PhoneBridgeNotificationListener.syncNow()
+                        }
+                        hadConnectedPeer = hasPeer
                         if (st.batteryLevel >= 0) {
                             core.reportBattery(st.batteryLevel.toUInt(), st.batteryCharging)
                         }

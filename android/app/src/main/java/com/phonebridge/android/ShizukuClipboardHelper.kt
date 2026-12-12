@@ -55,13 +55,15 @@ object ShizukuClipboardHelper {
         }
     }
 
-    fun readCurrentClipboard(context: Context): ClipboardPayload? {
+    fun readCurrentClipboard(context: Context, allowForegroundFallback: Boolean): ClipboardPayload? {
         ensureHiddenApiBypass()
-        val clip = if (hasShizukuPermission()) {
-            readClipViaShizuku() ?: readClipForeground(context)
-        } else {
+        val clip = (if (hasShizukuPermission()) {
+            readClipViaShizuku() ?: if (allowForegroundFallback) readClipForeground(context) else null
+        } else if (allowForegroundFallback) {
             readClipForeground(context)
-        } ?: return null
+        } else {
+            null
+        }) ?: return null
 
         val desc = clip.description ?: return null
         val sensitive = isSensitiveDescription(desc)

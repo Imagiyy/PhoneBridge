@@ -1447,8 +1447,8 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             if state == "completed":
                 st_lbl.set_label(f"{done_verb} · verified")
                 st_lbl.set_markup(f'<span foreground="#2DD4BF" weight="600">{done_verb} · verified</span>')
-            elif state == "failed":
-                err = GLib.markup_escape_text(t.get("error") or "failed")
+            elif state in ("failed", "rejected"):
+                err = GLib.markup_escape_text(t.get("error") or state)
                 st_lbl.set_markup(f'<span foreground="#F87171">{err}</span>')
             else:
                 st_lbl.set_label(f"{verb} · {pct}%")
