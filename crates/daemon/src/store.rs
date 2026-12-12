@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use iroh::EndpointId;
 use phonebridge_core::{
     Capabilities, PairedDevice, PeerTrustStore,
+    ipc::CallAudioTargetChoice,
     pairing::StoredDeviceKind,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -43,6 +44,10 @@ impl DeviceStore {
                 paired_at_unix_ms INTEGER NOT NULL,
                 revoked INTEGER NOT NULL DEFAULT 0,
                 capabilities_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );",
         )?;
 
@@ -123,6 +128,41 @@ impl DeviceStore {
             .set_by_name(cap, enabled)
             .map_err(|_| anyhow::anyhow!("unknown capability '{cap}'"))?;
         self.upsert(&dev)
+    }
+
+    /// Reads an arbitrary string setting from SQLite.
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let guard = self.conn.lock().expect("db mutex poisoned");
+        let mut stmt = guard.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        Ok(stmt.query_row(params![key], |row| row.get(0)).optional()?)
+    }
+
+    /// Persists an arbitrary string setting in SQLite.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        let guard = self.conn.lock().expect("db mutex poisoned");
+        guard.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Returns the persisted call or media audio routing target, defaulting to [`CallAudioTargetChoice::Phone`].
+    pub fn audio_target_setting(&self, key: &str) -> CallAudioTargetChoice {
+        match self.get_setting(key).ok().flatten().as_deref() {
+            Some("laptop") => CallAudioTargetChoice::Laptop,
+            _ => CallAudioTargetChoice::Phone,
+        }
+    }
+
+    /// Persists a call or media audio routing target (`"phone"` or `"laptop"`).
+    pub fn set_audio_target_setting(&self, key: &str, target: CallAudioTargetChoice) -> Result<()> {
+        let val = match target {
+            CallAudioTargetChoice::Laptop => "laptop",
+            CallAudioTargetChoice::Phone => "phone",
+        };
+        self.set_setting(key, val)
     }
 }
 
@@ -214,6 +254,22 @@ mod tests {
 
         assert!(store.revoke(&dev.endpoint_id).unwrap());
         assert!(!store.is_trusted(&peer_id).await);
+
+        assert_eq!(
+            store.audio_target_setting("media_audio_target"),
+            CallAudioTargetChoice::Phone
+        );
+        assert_eq!(
+            store.audio_target_setting("call_audio_target"),
+            CallAudioTargetChoice::Phone
+        );
+        store
+            .set_audio_target_setting("media_audio_target", CallAudioTargetChoice::Laptop)
+            .unwrap();
+        assert_eq!(
+            store.audio_target_setting("media_audio_target"),
+            CallAudioTargetChoice::Laptop
+        );
     }
 }
 

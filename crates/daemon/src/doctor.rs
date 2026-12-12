@@ -67,8 +67,11 @@ pub async fn run_doctor(state: &DaemonState) -> (Vec<DoctorCheck>, String) {
             "fail".into()
         },
         detail: format!(
-            "bluetooth.service={}, gateway={}, sco_state={}, target={:?}",
+            "bluetooth.service={}, bt_phone={}, a2dp={}, media_target={:?}, gateway={}, sco_state={}, call_target={:?}",
             yes_no(bt_active),
+            yes_no(tel_snap.bluetooth_connected),
+            if tel_snap.a2dp_connected { "laptop" } else { "phone/off" },
+            tel_snap.media_audio_target,
             tel_snap.gateway_path.as_deref().unwrap_or("none"),
             tel_snap.sco_state.as_deref().unwrap_or("n/a"),
             tel_snap.audio_target

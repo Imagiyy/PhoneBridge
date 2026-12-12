@@ -794,6 +794,76 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         inner.append(metrics_grid)
 
+        # Bluetooth Audio Routing card (Phone vs Laptop toggles)
+        audio_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        audio_card.add_css_class("pb-card")
+        audio_card.add_css_class("pb-pad-card")
+
+        audio_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        audio_hdr = Gtk.Label(label="AUDIO ROUTING", xalign=0)
+        audio_hdr.add_css_class("pb-micro-label")
+        audio_hdr.set_hexpand(True)
+        audio_top.append(audio_hdr)
+
+        self.ov_bt_audio_lbl = Gtk.Label(label="Bluetooth: checking...", xalign=1)
+        self.ov_bt_audio_lbl.add_css_class("pb-muted")
+        audio_top.append(self.ov_bt_audio_lbl)
+        audio_card.append(audio_top)
+
+        media_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        media_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        media_left.set_hexpand(True)
+        media_title = Gtk.Label(label="Phone media audio", xalign=0)
+        media_title.add_css_class("pb-title-sm")
+        media_sub = Gtk.Label(label="Music, videos & app sound over Bluetooth", xalign=0)
+        media_sub.add_css_class("pb-muted")
+        media_left.append(media_title)
+        media_left.append(media_sub)
+        media_row.append(media_left)
+
+        media_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        media_btns.set_valign(Gtk.Align.CENTER)
+        self.ov_media_phone_btn = Gtk.Button(label="Phone")
+        self.ov_media_phone_btn.add_css_class("pb-btn-accent")
+        self.ov_media_phone_btn.connect("clicked", lambda _b: self._on_set_media_audio_target("phone"))
+        self.ov_media_laptop_btn = Gtk.Button(label="Laptop")
+        self.ov_media_laptop_btn.add_css_class("pb-btn")
+        self.ov_media_laptop_btn.connect("clicked", lambda _b: self._on_set_media_audio_target("laptop"))
+        media_btns.append(self.ov_media_phone_btn)
+        media_btns.append(self.ov_media_laptop_btn)
+        media_row.append(media_btns)
+        audio_card.append(media_row)
+
+        call_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        call_row.add_css_class("pb-row-divider")
+        call_row.set_margin_top(2)
+        call_row.set_margin_bottom(0)
+        call_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        call_left.set_margin_top(8)
+        call_left.set_hexpand(True)
+        call_title = Gtk.Label(label="Call audio", xalign=0)
+        call_title.add_css_class("pb-title-sm")
+        call_sub = Gtk.Label(label="Phone calls via Bluetooth HFP", xalign=0)
+        call_sub.add_css_class("pb-muted")
+        call_left.append(call_title)
+        call_left.append(call_sub)
+        call_row.append(call_left)
+
+        call_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        call_btns.set_valign(Gtk.Align.CENTER)
+        call_btns.set_margin_top(8)
+        self.ov_call_phone_btn = Gtk.Button(label="Phone")
+        self.ov_call_phone_btn.add_css_class("pb-btn-accent")
+        self.ov_call_phone_btn.connect("clicked", lambda _b: self._on_set_audio_target("phone"))
+        self.ov_call_laptop_btn = Gtk.Button(label="Laptop")
+        self.ov_call_laptop_btn.add_css_class("pb-btn")
+        self.ov_call_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
+        call_btns.append(self.ov_call_phone_btn)
+        call_btns.append(self.ov_call_laptop_btn)
+        call_row.append(call_btns)
+        audio_card.append(call_row)
+        inner.append(audio_card)
+
         # Recent activity card
         act_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         act_card.add_css_class("pb-card")
@@ -1144,15 +1214,15 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         tel_hdr.set_hexpand(True)
         tel_top.append(tel_hdr)
 
-        self.audio_laptop_btn = Gtk.Button(label="Audio: Laptop")
-        self.audio_laptop_btn.add_css_class("pb-btn-accent")
-        self.audio_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
-        tel_top.append(self.audio_laptop_btn)
-
         self.audio_phone_btn = Gtk.Button(label="Audio: Phone")
-        self.audio_phone_btn.add_css_class("pb-btn")
+        self.audio_phone_btn.add_css_class("pb-btn-accent")
         self.audio_phone_btn.connect("clicked", lambda _b: self._on_set_audio_target("phone"))
         tel_top.append(self.audio_phone_btn)
+
+        self.audio_laptop_btn = Gtk.Button(label="Audio: Laptop")
+        self.audio_laptop_btn.add_css_class("pb-btn")
+        self.audio_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
+        tel_top.append(self.audio_laptop_btn)
         tel_card.append(tel_top)
 
         self.tel_status_lbl = Gtk.Label(label="Checking PipeWire HFP gateway...", xalign=0)
@@ -1981,27 +2051,32 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             self._render_contact_suggestions()
 
         snap = tel_res.get("snapshot", {}) if tel_res.get("type") == "telephony_status" else {}
-        target = snap.get("audio_target", "laptop")
-        if target == "phone":
-            self.audio_laptop_btn.remove_css_class("pb-btn-accent")
-            self.audio_laptop_btn.add_css_class("pb-btn")
-            self.audio_phone_btn.remove_css_class("pb-btn")
-            self.audio_phone_btn.add_css_class("pb-btn-accent")
+        target = snap.get("audio_target", "phone")
+        media_target = snap.get("media_audio_target", "phone")
+        bt_conn = bool(snap.get("bluetooth_connected", False))
+        a2dp_conn = bool(snap.get("a2dp_connected", False))
+
+        self._set_segmented_choice(self.audio_phone_btn, self.audio_laptop_btn, target)
+        self._set_segmented_choice(self.ov_call_phone_btn, self.ov_call_laptop_btn, target)
+        self._set_segmented_choice(self.ov_media_phone_btn, self.ov_media_laptop_btn, media_target)
+        if bt_conn:
+            media_desc = "Media: Laptop speakers" if a2dp_conn else "Media: Phone"
+            call_desc = f"Calls: {target.capitalize()}"
+            self.ov_bt_audio_lbl.set_label(f"Bluetooth connected · {media_desc} · {call_desc}")
         else:
-            self.audio_phone_btn.remove_css_class("pb-btn-accent")
-            self.audio_phone_btn.add_css_class("pb-btn")
-            self.audio_laptop_btn.remove_css_class("pb-btn")
-            self.audio_laptop_btn.add_css_class("pb-btn-accent")
+            self.ov_bt_audio_lbl.set_label(
+                f"Bluetooth disconnected · Default: Media={media_target.capitalize()}, Calls={target.capitalize()}"
+            )
 
         gw = snap.get("gateway_path")
         sco = snap.get("sco_state") or "idle"
         calls = snap.get("calls", [])
-        tel_fp = (gw, sco, target, tuple((c.get("call_path"), c.get("state"), c.get("contact_name")) for c in calls))
+        tel_fp = (gw, sco, target, media_target, bt_conn, a2dp_conn, tuple((c.get("call_path"), c.get("state"), c.get("contact_name")) for c in calls))
         if tel_fp != self._tel_fingerprint:
             self._tel_fingerprint = tel_fp
             if gw:
                 self.tel_status_lbl.set_label(
-                    f"HFP gateway ready: {gw} · SCO: {sco} · Target: {target.capitalize()}"
+                    f"HFP ready: {gw} · Calls: {target.capitalize()} (SCO: {sco}) · Media: {media_target.capitalize()}"
                 )
             else:
                 self.tel_status_lbl.set_label(
@@ -2131,6 +2206,25 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._run_ipc(
             {"cmd": "list_sms_threads", "endpoint_id": self.selected_ep, "refresh": True},
             lambda _r: self._show_toast("Refreshed Calls & SMS") or self.refresh_all(),
+        )
+
+    @staticmethod
+    def _set_segmented_choice(phone_btn: Gtk.Button, laptop_btn: Gtk.Button, target: str) -> None:
+        if target == "laptop":
+            phone_btn.remove_css_class("pb-btn-accent")
+            phone_btn.add_css_class("pb-btn")
+            laptop_btn.remove_css_class("pb-btn")
+            laptop_btn.add_css_class("pb-btn-accent")
+        else:
+            laptop_btn.remove_css_class("pb-btn-accent")
+            laptop_btn.add_css_class("pb-btn")
+            phone_btn.remove_css_class("pb-btn")
+            phone_btn.add_css_class("pb-btn-accent")
+
+    def _on_set_media_audio_target(self, target: str) -> None:
+        self._run_ipc(
+            {"cmd": "set_media_audio_target", "endpoint_id": self.selected_ep, "target": target},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
         )
 
     def _on_set_audio_target(self, target: str) -> None:

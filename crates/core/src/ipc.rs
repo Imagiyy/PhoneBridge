@@ -110,6 +110,10 @@ pub enum IpcRequest {
         endpoint_id: Option<String>,
         target: CallAudioTargetChoice,
     },
+    SetMediaAudioTarget {
+        endpoint_id: Option<String>,
+        target: CallAudioTargetChoice,
+    },
     ListContacts {
         endpoint_id: Option<String>,
     },
@@ -133,10 +137,11 @@ pub enum IpcRequest {
     Doctor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CallAudioTargetChoice {
     Laptop,
+    #[default]
     Phone,
 }
 
@@ -156,6 +161,12 @@ pub struct TelephonySnapshot {
     pub sco_state: Option<String>,
     pub reject_sco: Option<bool>,
     pub audio_target: CallAudioTargetChoice,
+    #[serde(default)]
+    pub media_audio_target: CallAudioTargetChoice,
+    #[serde(default)]
+    pub bluetooth_connected: bool,
+    #[serde(default)]
+    pub a2dp_connected: bool,
     pub calls: Vec<ActiveCallInfo>,
     pub last_error: Option<String>,
 }

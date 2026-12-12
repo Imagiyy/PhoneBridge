@@ -49,6 +49,8 @@ message Envelope {
     SmsSendRequest sms_send_request = 86;
     SmsSendResult sms_send_result = 87;
     CallAudioRouteRequest call_audio_route_request = 88;
+    AudioRoutingState audio_routing_state = 89;
+    AudioRoutingSetRequest audio_routing_set_request = 90;
   }
 }
 
@@ -302,4 +304,22 @@ enum CallAudioTarget {
 
 message CallAudioRouteRequest {
   CallAudioTarget target = 1;
+}
+
+enum AudioStreamKind {
+  AUDIO_STREAM_KIND_UNSPECIFIED = 0;
+  AUDIO_STREAM_KIND_MEDIA = 1;
+  AUDIO_STREAM_KIND_CALL = 2;
+}
+
+message AudioRoutingState {
+  CallAudioTarget media_target = 1;
+  CallAudioTarget call_target = 2;
+  bool bluetooth_connected = 3;
+  bool a2dp_connected = 4;
+}
+
+message AudioRoutingSetRequest {
+  AudioStreamKind stream = 1;
+  CallAudioTarget target = 2;
 }

@@ -138,6 +138,12 @@ enum Commands {
         target: String,
         endpoint_id: Option<String>,
     },
+    /// Switch phone media audio (Bluetooth A2DP) between phone speakers and laptop speakers
+    MediaAudio {
+        #[arg(value_parser = ["laptop", "phone"])]
+        target: String,
+        endpoint_id: Option<String>,
+    },
     /// List or sync phone contacts used for caller ID & SMS
     Contacts {
         #[arg(long)]
@@ -341,11 +347,15 @@ fn render_human(resp: IpcResponse) -> Result<()> {
         }
         IpcResponse::TelephonyStatus { snapshot } => {
             println!(
+                "media:    target={:?} (bt_connected={}, a2dp_laptop={})",
+                snapshot.media_audio_target, snapshot.bluetooth_connected, snapshot.a2dp_connected
+            );
+            println!(
                 "gateway:  {}",
                 snapshot.gateway_path.as_deref().unwrap_or("none")
             );
             println!(
-                "sco:      {} (target={:?}, reject_sco={:?})",
+                "sco:      {} (call_target={:?}, reject_sco={:?})",
                 snapshot.sco_state.as_deref().unwrap_or("n/a"),
                 snapshot.audio_target,
                 snapshot.reject_sco
@@ -532,6 +542,17 @@ async fn main() -> Result<()> {
             target,
             endpoint_id,
         } => IpcRequest::SetCallAudioTarget {
+            endpoint_id,
+            target: if target == "phone" {
+                CallAudioTargetChoice::Phone
+            } else {
+                CallAudioTargetChoice::Laptop
+            },
+        },
+        Commands::MediaAudio {
+            target,
+            endpoint_id,
+        } => IpcRequest::SetMediaAudioTarget {
             endpoint_id,
             target: if target == "phone" {
                 CallAudioTargetChoice::Phone

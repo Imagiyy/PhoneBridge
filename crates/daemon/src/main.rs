@@ -1,5 +1,6 @@
 //! `phoned` — PhoneBridge Linux background daemon.
 
+mod audio_routing;
 mod clipboard_wayland;
 mod commands;
 mod daemon;
@@ -96,7 +97,7 @@ async fn main() -> Result<()> {
     };
 
     let store = Arc::new(DeviceStore::open(&state_dir)?);
-    let (state, notif_rx, clip_rx, tel_rx) = DaemonState::new(
+    let (state, notif_rx, clip_rx, tel_rx, media_audio_rx) = DaemonState::new(
         identity,
         local_hostname(),
         store,
@@ -104,5 +105,7 @@ async fn main() -> Result<()> {
         state_dir,
     )
     .await?;
-    state.run(&sock_path, notif_rx, clip_rx, tel_rx).await
+    state
+        .run(&sock_path, notif_rx, clip_rx, tel_rx, media_audio_rx)
+        .await
 }

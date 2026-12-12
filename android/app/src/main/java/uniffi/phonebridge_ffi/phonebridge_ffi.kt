@@ -795,6 +795,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_audio_routing(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_start(
@@ -889,6 +891,8 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_result(`ptr`: Long,`requestId`: RustBuffer.ByValue,`ok`: Byte,`message`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_audio_routing(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`capability`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1108,6 +1112,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads() and 0xFFFF) != 2804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_audio_routing() and 0xFFFF) != 39990) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability() and 0xFFFF) != 25873) {
@@ -1627,6 +1634,8 @@ public interface PhoneBridgeCoreInterface {
     fun `sendSmsResult`(`requestId`: kotlin.String, `ok`: kotlin.Boolean, `message`: kotlin.String)
     
     fun `sendSmsThreads`(`threads`: List<SmsThreadItem>)
+    
+    fun `setAudioRouting`(`endpointId`: kotlin.String?, `stream`: kotlin.String, `target`: kotlin.String)
     
     fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
     
@@ -2187,6 +2196,22 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         it,
         
         FfiConverterSequenceTypeSmsThreadItem.lower(`threads`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `setAudioRouting`(`endpointId`: kotlin.String?, `stream`: kotlin.String, `target`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_audio_routing(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`stream`),
+        FfiConverterString.lower(`target`),_status)
 }
     }
     
@@ -3028,6 +3053,18 @@ sealed class IncomingEvent {
         companion object
     }
     
+    data class AudioRoutingUpdated(
+        val `mediaTarget`: kotlin.String, 
+        val `callTarget`: kotlin.String, 
+        val `bluetoothConnected`: kotlin.Boolean, 
+        val `a2dpConnected`: kotlin.Boolean) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -3092,6 +3129,12 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 )
             15 -> IncomingEvent.CallAudioTargetChanged(
                 FfiConverterString.read(buf),
+                )
+            16 -> IncomingEvent.AudioRoutingUpdated(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -3209,6 +3252,16 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 + FfiConverterString.allocationSize(value.`target`)
             )
         }
+        is IncomingEvent.AudioRoutingUpdated -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`mediaTarget`)
+                + FfiConverterString.allocationSize(value.`callTarget`)
+                + FfiConverterBoolean.allocationSize(value.`bluetoothConnected`)
+                + FfiConverterBoolean.allocationSize(value.`a2dpConnected`)
+            )
+        }
     }
 
     override fun write(value: IncomingEvent, buf: ByteBuffer) {
@@ -3292,6 +3345,14 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
             is IncomingEvent.CallAudioTargetChanged -> {
                 buf.putInt(15)
                 FfiConverterString.write(value.`target`, buf)
+                Unit
+            }
+            is IncomingEvent.AudioRoutingUpdated -> {
+                buf.putInt(16)
+                FfiConverterString.write(value.`mediaTarget`, buf)
+                FfiConverterString.write(value.`callTarget`, buf)
+                FfiConverterBoolean.write(value.`bluetoothConnected`, buf)
+                FfiConverterBoolean.write(value.`a2dpConnected`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

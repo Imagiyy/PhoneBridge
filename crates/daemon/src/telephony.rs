@@ -33,6 +33,7 @@ type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, O
 #[derive(Debug, Clone)]
 pub enum TelephonyEvent {
     CallStartedPausePhoneMedia,
+    GatewayStateChanged,
 }
 
 struct InnerTelephony {
@@ -53,9 +54,10 @@ pub struct TelephonyManager {
 }
 
 impl TelephonyManager {
-    /// Connects to the session bus, initializes telemetry, and spawns signal observation.
+    /// Connects to the session bus, initializes telemetry with the saved `initial_audio_target`, and spawns signal observation.
     pub async fn connect(
         notifications: Option<Arc<NotificationBridge>>,
+        initial_audio_target: CallAudioTargetChoice,
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<TelephonyEvent>)> {
         let dbus = DbusConnection::session().await?;
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
@@ -63,13 +65,16 @@ impl TelephonyManager {
             dbus,
             notifications,
             contacts: RwLock::new(Vec::new()),
-            audio_target: Mutex::new(CallAudioTargetChoice::Laptop),
+            audio_target: Mutex::new(initial_audio_target),
             snapshot: RwLock::new(TelephonySnapshot {
                 gateway_path: None,
                 bluetooth_address: None,
                 sco_state: None,
                 reject_sco: None,
-                audio_target: CallAudioTargetChoice::Laptop,
+                audio_target: initial_audio_target,
+                media_audio_target: CallAudioTargetChoice::Phone,
+                bluetooth_connected: false,
+                a2dp_connected: false,
                 calls: Vec::new(),
                 last_error: None,
             }),
@@ -201,11 +206,14 @@ impl TelephonyManager {
     pub async fn set_audio_target(&self, target: CallAudioTargetChoice) -> Result<()> {
         *self.inner.audio_target.lock().await = target;
         let _ = self.inner.refresh_from_dbus().await;
-        let gw = self.inner.snapshot.read().await.gateway_path.clone();
+        let (gw, has_active_call) = {
+            let snap = self.inner.snapshot.read().await;
+            (snap.gateway_path.clone(), !snap.calls.is_empty())
+        };
         if let Some(gw_path) = gw {
             let reject = target == CallAudioTargetChoice::Phone;
             self.inner.apply_reject_sco(&gw_path, reject).await?;
-            if !reject {
+            if !reject && has_active_call {
                 if let Ok(tproxy) = Proxy::new(
                     &self.inner.dbus,
                     TELEPHONY_SERVICE,
@@ -370,8 +378,21 @@ impl InnerTelephony {
         drop(contacts);
 
         let audio_target = *self.audio_target.lock().await;
-        {
+        let want_reject = audio_target == CallAudioTargetChoice::Phone;
+        if let Some(ref gw_path) = gateway_path {
+            if reject_sco != Some(want_reject) {
+                if let Err(err) = self.apply_reject_sco(gw_path, want_reject).await {
+                    warn!(gateway = %gw_path, ?audio_target, "failed syncing HFP RejectSCO: {err}");
+                } else {
+                    reject_sco = Some(want_reject);
+                    info!(gateway = %gw_path, ?audio_target, "synced HFP RejectSCO routing on gateway");
+                }
+            }
+        }
+
+        let gw_changed = {
             let mut snap = self.snapshot.write().await;
+            let changed = snap.gateway_path != gateway_path || snap.reject_sco != reject_sco;
             snap.gateway_path = gateway_path;
             snap.bluetooth_address = bluetooth_address;
             snap.sco_state = sco_state;
@@ -379,6 +400,10 @@ impl InnerTelephony {
             snap.audio_target = audio_target;
             snap.calls = raw_calls.clone();
             snap.last_error = None;
+            changed
+        };
+        if gw_changed {
+            let _ = self.ev_tx.send(TelephonyEvent::GatewayStateChanged);
         }
 
         self.reconcile_calls(&raw_calls).await;

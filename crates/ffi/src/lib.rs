@@ -21,11 +21,11 @@ use phonebridge_core::{
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        AndroidAppEntry, AndroidAppList, BatteryStatus, Body, CallAudioTarget, ContactEntry,
-        ContactList, FileAccept, FileDone, KeyEvent, KeyEventKind, MediaCommand, MediaState,
-        NotificationDismiss, NotificationPost, Ping, PointerEvent, PointerEventKind, Pong,
-        RemoteCommandExec, SmsMessageItem, SmsMessagesResponse, SmsSendResult, SmsThreadSummary,
-        SmsThreadsResponse,
+        AndroidAppEntry, AndroidAppList, AudioRoutingSetRequest, AudioStreamKind, BatteryStatus,
+        Body, CallAudioTarget, ContactEntry, ContactList, FileAccept, FileDone, KeyEvent,
+        KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost, Ping,
+        PointerEvent, PointerEventKind, Pong, RemoteCommandExec, SmsMessageItem,
+        SmsMessagesResponse, SmsSendResult, SmsThreadSummary, SmsThreadsResponse,
     },
     sanitize::{
         is_valid_png_icon, sanitize_desktop_text, sanitize_dial_number, validate_package_name,
@@ -227,6 +227,12 @@ pub enum IncomingEvent {
     SmsMessagesRequested { thread_id: i64, limit: u32 },
     SmsSendRequested { request_id: String, address: String, body: String },
     CallAudioTargetChanged { target: String },
+    AudioRoutingUpdated {
+        media_target: String,
+        call_target: String,
+        bluetooth_connected: bool,
+        a2dp_connected: bool,
+    },
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -636,13 +642,31 @@ impl NodeInner {
                 });
             }
             Some(Body::CallAudioRouteRequest(r)) if dev.capabilities.calls => {
-                let target = if r.target == CallAudioTarget::Phone as i32 {
-                    "phone"
-                } else {
+                let target = if r.target == CallAudioTarget::Laptop as i32 {
                     "laptop"
+                } else {
+                    "phone"
                 };
                 self.push_event(IncomingEvent::CallAudioTargetChanged {
                     target: target.to_string(),
+                });
+            }
+            Some(Body::AudioRoutingState(s)) => {
+                let media_target = if s.media_target == CallAudioTarget::Laptop as i32 {
+                    "laptop"
+                } else {
+                    "phone"
+                };
+                let call_target = if s.call_target == CallAudioTarget::Laptop as i32 {
+                    "laptop"
+                } else {
+                    "phone"
+                };
+                self.push_event(IncomingEvent::AudioRoutingUpdated {
+                    media_target: media_target.to_string(),
+                    call_target: call_target.to_string(),
+                    bluetooth_connected: s.bluetooth_connected,
+                    a2dp_connected: s.a2dp_connected,
                 });
             }
             _ => {}
@@ -1596,6 +1620,71 @@ impl PhoneBridgeCore {
                 )
                 .await;
             Ok(())
+        })
+    }
+
+    pub fn set_audio_routing(
+        &self,
+        endpoint_id: Option<String>,
+        stream: String,
+        target: String,
+    ) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let peer_id = resolve_peer(&inner.store, endpoint_id)?;
+        let dev = inner
+            .store
+            .get(&peer_id.to_string())
+            .ok_or_else(|| FfiError::Msg {
+                msg: "peer not paired".into(),
+            })?;
+        if dev.revoked {
+            return Err(FfiError::Msg {
+                msg: "peer is revoked".into(),
+            });
+        }
+        let wire_stream = match stream.as_str() {
+            "media" => {
+                if !dev.capabilities.media_control && !dev.capabilities.calls {
+                    return Err(FfiError::Msg {
+                        msg: "media_control capability disabled".into(),
+                    });
+                }
+                AudioStreamKind::Media
+            }
+            "call" => {
+                if !dev.capabilities.calls {
+                    return Err(FfiError::Msg {
+                        msg: "calls capability disabled (enable Calls in Devices)".into(),
+                    });
+                }
+                AudioStreamKind::Call
+            }
+            _ => {
+                return Err(FfiError::Msg {
+                    msg: "stream must be 'media' or 'call'".into(),
+                });
+            }
+        };
+        let wire_target = if target == "laptop" {
+            CallAudioTarget::Laptop
+        } else {
+            CallAudioTarget::Phone
+        };
+        self.rt.block_on(async {
+            let link = inner.get_or_connect(peer_id).await?;
+            let id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
+            let env = Envelope {
+                version: PROTOCOL_VERSION,
+                id,
+                reply_to: 0,
+                body: Some(Body::AudioRoutingSetRequest(AudioRoutingSetRequest {
+                    stream: wire_stream as i32,
+                    target: wire_target as i32,
+                })),
+            };
+            link.send_envelope(&env)
+                .await
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })
         })
     }
 

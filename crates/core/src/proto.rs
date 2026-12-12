@@ -10,14 +10,15 @@ pub mod pb {
 }
 
 pub use pb::{
-    envelope::Body, AndroidAppEntry, AndroidAppList, AndroidAppListRequest, BatteryStatus,
-    CallAudioRouteRequest, CallAudioTarget, ClipboardUpdate, ContactEntry, ContactList,
-    ContactListRequest, DeviceKind, Envelope, Error as ProtoError, FileAccept, FileChunk, FileDone,
-    FileOffer, FindPhone, KeyEvent, KeyEventKind, MediaCommand, MediaState, NotificationDismiss,
-    NotificationPost, NotificationReply, PairRequest, PairResponse, Ping, PointerEvent,
-    PointerEventKind, Pong, RemoteCommandExec, RemoteCommandList, RemoteCommandResult,
-    RemoteCommandSpec, SmsMessageItem, SmsMessagesRequest, SmsMessagesResponse, SmsSendRequest,
-    SmsSendResult, SmsThreadSummary, SmsThreadsRequest, SmsThreadsResponse,
+    envelope::Body, AndroidAppEntry, AndroidAppList, AndroidAppListRequest, AudioRoutingSetRequest,
+    AudioRoutingState, AudioStreamKind, BatteryStatus, CallAudioRouteRequest, CallAudioTarget,
+    ClipboardUpdate, ContactEntry, ContactList, ContactListRequest, DeviceKind, Envelope,
+    Error as ProtoError, FileAccept, FileChunk, FileDone, FileOffer, FindPhone, KeyEvent,
+    KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost,
+    NotificationReply, PairRequest, PairResponse, Ping, PointerEvent, PointerEventKind, Pong,
+    RemoteCommandExec, RemoteCommandList, RemoteCommandResult, RemoteCommandSpec, SmsMessageItem,
+    SmsMessagesRequest, SmsMessagesResponse, SmsSendRequest, SmsSendResult, SmsThreadSummary,
+    SmsThreadsRequest, SmsThreadsResponse,
 };
 
 /// Wire protocol version for Phase 1+.

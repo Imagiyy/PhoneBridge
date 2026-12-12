@@ -466,6 +466,18 @@ fun PhoneBridgeApp(
                     onGrantCallsSms = {
                         callsSmsPermLauncher.launch(SmsContactsHelper.REQUIRED_CALLS_SMS_PERMS)
                     },
+                    onSetAudioRouting = { stream, target ->
+                        PhoneBridgeService.setAudioRouting(activePeer?.endpointId, stream, target) { res ->
+                            feedback = res.fold(
+                                onSuccess = {
+                                    val streamLabel = if (stream == "media") "Media" else "Call"
+                                    val targetLabel = if (target == "laptop") "Laptop" else "Phone"
+                                    "$streamLabel audio routed to $targetLabel"
+                                },
+                                onFailure = { it.message ?: "Failed updating audio routing" },
+                            )
+                        }
+                    },
                 )
                 1 -> ActivityTab(
                     state = state,
@@ -825,6 +837,7 @@ private fun OverviewTab(
     onRequestShizuku: () -> Unit,
     onSyncClipboard: () -> Unit,
     onGrantCallsSms: () -> Unit,
+    onSetAudioRouting: (String, String) -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -918,6 +931,40 @@ private fun OverviewTab(
         item {
             BridgeCard(padding = PaddingValues(0.dp)) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    MicroHeader("BLUETOOTH AUDIO ROUTING")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (state.btAudioConnected) {
+                            "Bluetooth ready · Media: ${if (state.btA2dpConnected) "Laptop" else "Phone"} · Calls: ${state.callAudioTarget.replaceFirstChar { it.uppercase() }}"
+                        } else {
+                            "Defaults: Media -> ${state.mediaAudioTarget.replaceFirstChar { it.uppercase() }}, Calls -> ${state.callAudioTarget.replaceFirstChar { it.uppercase() }}"
+                        },
+                        fontSize = 12.sp,
+                        color = BridgePalette.MutedInk,
+                    )
+                }
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                AudioRouteRow(
+                    title = "Media audio",
+                    subtitle = "Music, videos & app audio",
+                    selectedTarget = state.mediaAudioTarget,
+                    enabled = activePeer?.connected == true,
+                    onSelect = { onSetAudioRouting("media", it) },
+                )
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                AudioRouteRow(
+                    title = "Call audio",
+                    subtitle = "Voice calls via HFP",
+                    selectedTarget = state.callAudioTarget,
+                    enabled = activePeer?.connected == true,
+                    onSelect = { onSetAudioRouting("call", it) },
+                )
+            }
+        }
+
+        item {
+            BridgeCard(padding = PaddingValues(0.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     MicroHeader("ANDROID PERMISSIONS")
                 }
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
@@ -965,6 +1012,45 @@ private fun OverviewTab(
                     enabled = !callsSmsPermGranted,
                     onAction = onGrantCallsSms,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioRouteRow(
+    title: String,
+    subtitle: String,
+    selectedTarget: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BridgePalette.Ink)
+            Text(subtitle, fontSize = 12.sp, color = BridgePalette.MutedInk)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selectedTarget != "laptop") {
+                AccentButton("Phone", enabled = enabled, horizontalPadding = 12.dp) {
+                    onSelect("phone")
+                }
+                SubtleButton("Laptop", enabled = enabled, horizontalPadding = 12.dp) {
+                    onSelect("laptop")
+                }
+            } else {
+                SubtleButton("Phone", enabled = enabled, horizontalPadding = 12.dp) {
+                    onSelect("phone")
+                }
+                AccentButton("Laptop", enabled = enabled, horizontalPadding = 12.dp) {
+                    onSelect("laptop")
+                }
             }
         }
     }

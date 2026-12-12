@@ -81,6 +81,10 @@ data class BridgeUiState(
     val batteryLevel: Int = -1,
     val batteryCharging: Boolean = false,
     val findPhoneRinging: Boolean = false,
+    val mediaAudioTarget: String = "phone",
+    val callAudioTarget: String = "phone",
+    val btAudioConnected: Boolean = false,
+    val btA2dpConnected: Boolean = false,
     val statusMessage: String = "Idle",
 )
 
@@ -273,6 +277,22 @@ class PhoneBridgeService : Service() {
             val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.sendMediaCommand(endpointId, action) }
+                onDone(res)
+            }
+        }
+
+        fun setAudioRouting(endpointId: String?, stream: String, target: String, onDone: (Result<Unit>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { core.setAudioRouting(endpointId, stream, target) }
+                if (res.isSuccess) {
+                    val prev = _uiState.value
+                    _uiState.value = if (stream == "media") {
+                        prev.copy(mediaAudioTarget = target)
+                    } else {
+                        prev.copy(callAudioTarget = target)
+                    }
+                }
                 onDone(res)
             }
         }
@@ -695,7 +715,16 @@ class PhoneBridgeService : Service() {
                     }
                 }
                 is IncomingEvent.CallAudioTargetChanged -> {
+                    _uiState.value = _uiState.value.copy(callAudioTarget = ev.target)
                     SmsContactsHelper.applyCallAudioTarget(applicationContext, ev.target)
+                }
+                is IncomingEvent.AudioRoutingUpdated -> {
+                    _uiState.value = _uiState.value.copy(
+                        mediaAudioTarget = ev.mediaTarget,
+                        callAudioTarget = ev.callTarget,
+                        btAudioConnected = ev.bluetoothConnected,
+                        btA2dpConnected = ev.a2dpConnected,
+                    )
                 }
             }
         }

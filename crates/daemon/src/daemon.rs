@@ -25,10 +25,11 @@ use phonebridge_core::{
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        AndroidAppListRequest, Body, CallAudioRouteRequest, CallAudioTarget, ContactListRequest,
-        FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
-        NotificationReply, PairResponse, Ping, Pong, RemoteCommandList, RemoteCommandResult,
-        SmsMessagesRequest, SmsSendRequest, SmsThreadsRequest,
+        AndroidAppListRequest, AudioRoutingState, AudioStreamKind, Body, CallAudioRouteRequest,
+        CallAudioTarget, ContactListRequest, FileAccept, FileDone, FindPhone, MediaCommand,
+        MediaState, NotificationDismiss, NotificationReply, PairResponse, Ping, Pong,
+        RemoteCommandList, RemoteCommandResult, SmsMessagesRequest, SmsSendRequest,
+        SmsThreadsRequest,
     },
     sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
@@ -46,6 +47,7 @@ use tracing::{info, warn};
 use zbus::Connection as DbusConnection;
 
 use crate::{
+    audio_routing::{MediaAudioManager, MediaAudioSnapshot},
     clipboard_wayland::{LocalClipboardClip, WaylandClipboardHandle, spawn_wayland_clipboard},
     commands::CommandRegistry,
     doctor::run_doctor,
@@ -77,6 +79,7 @@ pub struct DaemonState {
     commands: Arc<CommandRegistry>,
     mirror: Arc<MirrorManager>,
     telephony: Option<Arc<TelephonyManager>>,
+    media_audio: Option<Arc<MediaAudioManager>>,
     contacts: RwLock<Vec<ContactInfo>>,
     contacts_staging: Mutex<HashMap<String, Vec<ContactInfo>>>,
     sms_threads: RwLock<Vec<SmsThreadInfo>>,
@@ -114,6 +117,7 @@ impl DaemonState {
         Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
         Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
         Option<tokio::sync::mpsc::UnboundedReceiver<TelephonyEvent>>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<MediaAudioSnapshot>>,
     )> {
         let node = Arc::new(
             IrohNode::bind(identity.clone(), device_name.clone(), DeviceKind::Linux).await?,
@@ -136,13 +140,24 @@ impl DaemonState {
         let virtual_input = spawn_virtual_input();
         let commands = Arc::new(CommandRegistry::load_default_location());
         let mirror = Arc::new(MirrorManager::new(&state_dir));
-        let (telephony, tel_rx) = match TelephonyManager::connect(notifications.clone()).await {
-            Ok((tm, rx)) => (Some(tm), Some(rx)),
-            Err(err) => {
-                warn!("PipeWire Telephony watcher unavailable: {err}");
-                (None, None)
-            }
-        };
+        let initial_call_target = store.audio_target_setting("call_audio_target");
+        let initial_media_target = store.audio_target_setting("media_audio_target");
+        let (telephony, tel_rx) =
+            match TelephonyManager::connect(notifications.clone(), initial_call_target).await {
+                Ok((tm, rx)) => (Some(tm), Some(rx)),
+                Err(err) => {
+                    warn!("PipeWire Telephony watcher unavailable: {err}");
+                    (None, None)
+                }
+            };
+        let (media_audio, media_audio_rx) =
+            match MediaAudioManager::connect(initial_media_target).await {
+                Ok((mm, rx)) => (Some(mm), Some(rx)),
+                Err(err) => {
+                    warn!("BlueZ media audio router unavailable: {err}");
+                    (None, None)
+                }
+            };
         let origin_id = format!("linux-{}", now_unix_ms());
 
         let state = Arc::new(Self {
@@ -159,6 +174,7 @@ impl DaemonState {
             commands,
             mirror,
             telephony,
+            media_audio,
             contacts: RwLock::new(Vec::new()),
             contacts_staging: Mutex::new(HashMap::new()),
             sms_threads: RwLock::new(Vec::new()),
@@ -183,22 +199,34 @@ impl DaemonState {
             next_link_gen: AtomicU64::new(1),
         });
 
-        Ok((state, notif_rx, clip_rx, tel_rx))
+        Ok((state, notif_rx, clip_rx, tel_rx, media_audio_rx))
     }
 
     pub async fn telephony_snapshot(&self) -> TelephonySnapshot {
-        match self.telephony {
+        let mut snap = match self.telephony {
             Some(ref tel) => tel.snapshot().await,
             None => TelephonySnapshot {
                 gateway_path: None,
                 bluetooth_address: None,
                 sco_state: None,
                 reject_sco: None,
-                audio_target: CallAudioTargetChoice::Laptop,
+                audio_target: self.store.audio_target_setting("call_audio_target"),
+                media_audio_target: self.store.audio_target_setting("media_audio_target"),
+                bluetooth_connected: false,
+                a2dp_connected: false,
                 calls: Vec::new(),
                 last_error: Some("PipeWire Telephony bridge inactive".into()),
             },
+        };
+        if let Some(ref media) = self.media_audio {
+            let msnap = media.snapshot().await;
+            snap.media_audio_target = msnap.target;
+            snap.bluetooth_connected = msnap.bluetooth_connected;
+            snap.a2dp_connected = msnap.a2dp_connected;
+        } else {
+            snap.media_audio_target = self.store.audio_target_setting("media_audio_target");
         }
+        snap
     }
 
     pub async fn doctor_peer_check(&self) -> DoctorCheck {
@@ -286,6 +314,7 @@ impl DaemonState {
         notif_rx: Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
         clip_rx: Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
         tel_rx: Option<tokio::sync::mpsc::UnboundedReceiver<TelephonyEvent>>,
+        media_audio_rx: Option<tokio::sync::mpsc::UnboundedReceiver<MediaAudioSnapshot>>,
     ) -> Result<()> {
         if let Some(parent) = sock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -322,6 +351,11 @@ impl DaemonState {
         if let Some(rx) = tel_rx {
             let tel_state = self.clone();
             tokio::spawn(async move { tel_state.telephony_event_loop(rx).await });
+        }
+
+        if let Some(rx) = media_audio_rx {
+            let ma_state = self.clone();
+            tokio::spawn(async move { ma_state.media_audio_event_loop(rx).await });
         }
 
         loop {
@@ -434,8 +468,132 @@ impl DaemonState {
                         let _ = self.send_to_live_peer(&peer_id, &env).await;
                     }
                 }
+                TelephonyEvent::GatewayStateChanged => {
+                    self.broadcast_audio_routing_state().await;
+                }
             }
         }
+    }
+
+    async fn media_audio_event_loop(
+        self: Arc<Self>,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<MediaAudioSnapshot>,
+    ) {
+        while rx.recv().await.is_some() {
+            self.broadcast_audio_routing_state().await;
+        }
+    }
+
+    async fn build_audio_routing_env(&self) -> Envelope {
+        let snap = self.telephony_snapshot().await;
+        let to_wire = |t: CallAudioTargetChoice| match t {
+            CallAudioTargetChoice::Laptop => CallAudioTarget::Laptop as i32,
+            CallAudioTargetChoice::Phone => CallAudioTarget::Phone as i32,
+        };
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::AudioRoutingState(AudioRoutingState {
+                media_target: to_wire(snap.media_audio_target),
+                call_target: to_wire(snap.audio_target),
+                bluetooth_connected: snap.bluetooth_connected,
+                a2dp_connected: snap.a2dp_connected,
+            })),
+        }
+    }
+
+    async fn push_audio_routing_state(&self, peer_id: &EndpointId) {
+        let env = self.build_audio_routing_env().await;
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn broadcast_audio_routing_state(&self) {
+        let peer_ids: Vec<EndpointId> = self.peers.read().await.keys().copied().collect();
+        if peer_ids.is_empty() {
+            return;
+        }
+        let env = self.build_audio_routing_env().await;
+        for peer_id in peer_ids {
+            let trusted = self
+                .store
+                .get(&peer_id.to_string())
+                .ok()
+                .flatten()
+                .is_some_and(|d| !d.revoked);
+            if trusted {
+                let _ = self.send_to_live_peer(&peer_id, &env).await;
+            }
+        }
+    }
+
+    async fn apply_call_audio_target(&self, target: CallAudioTargetChoice) -> Result<String> {
+        self.store
+            .set_audio_target_setting("call_audio_target", target)?;
+        if let Some(ref tel) = self.telephony {
+            tel.set_audio_target(target).await?;
+        }
+        let wire_target = match target {
+            CallAudioTargetChoice::Laptop => CallAudioTarget::Laptop,
+            CallAudioTargetChoice::Phone => CallAudioTarget::Phone,
+        };
+        let peer_ids: Vec<EndpointId> = self.peers.read().await.keys().copied().collect();
+        for peer_id in peer_ids {
+            let calls_allowed = self
+                .store
+                .get(&peer_id.to_string())
+                .ok()
+                .flatten()
+                .is_some_and(|d| !d.revoked && d.capabilities.calls);
+            if calls_allowed {
+                let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::CallAudioRouteRequest(CallAudioRouteRequest {
+                        target: wire_target as i32,
+                    })),
+                };
+                let _ = self.send_to_live_peer(&peer_id, &env).await;
+            }
+        }
+        self.broadcast_audio_routing_state().await;
+        let label = if target == CallAudioTargetChoice::Laptop {
+            "Laptop"
+        } else {
+            "Phone"
+        };
+        self.record_activity("call", format!("Call audio routed to {label}"))
+            .await;
+        Ok(format!("Call audio set to {label}"))
+    }
+
+    async fn apply_media_audio_target(&self, target: CallAudioTargetChoice) -> Result<String> {
+        self.store
+            .set_audio_target_setting("media_audio_target", target)?;
+        let msnap = if let Some(ref media) = self.media_audio {
+            Some(media.set_target(target).await?)
+        } else {
+            None
+        };
+        self.broadcast_audio_routing_state().await;
+        let label = if target == CallAudioTargetChoice::Laptop {
+            "Laptop"
+        } else {
+            "Phone"
+        };
+        self.record_activity("audio", format!("Media audio routed to {label}"))
+            .await;
+        let msg = match (target, msnap) {
+            (CallAudioTargetChoice::Laptop, Some(s)) if !s.bluetooth_connected => {
+                "Media audio preference set to Laptop (connect Bluetooth phone to stream)"
+                    .to_string()
+            }
+            _ => format!("Media audio set to {label}"),
+        };
+        Ok(msg)
     }
 
     async fn mpris_sync_loop(self: Arc<Self>) {
@@ -593,6 +751,7 @@ impl DaemonState {
             if dev.as_ref().is_some_and(|d| d.capabilities.sms) {
                 cmd_state.request_sms_threads(&peer_id, 40).await;
             }
+            cmd_state.push_audio_routing_state(&peer_id).await;
         });
         tokio::spawn(async move {
             state.reader_loop(peer_id, generation, link).await;
@@ -1138,6 +1297,24 @@ impl DaemonState {
             Some(Body::SmsSendResult(res)) if dev.capabilities.sms => {
                 if let Some(tx) = self.pending_sms_send.lock().await.remove(&res.request_id) {
                     let _ = tx.send(if res.ok { Ok(()) } else { Err(res.message) });
+                }
+            }
+            Some(Body::AudioRoutingSetRequest(req)) => {
+                let target = if req.target == CallAudioTarget::Laptop as i32 {
+                    CallAudioTargetChoice::Laptop
+                } else {
+                    CallAudioTargetChoice::Phone
+                };
+                if req.stream == AudioStreamKind::Media as i32
+                    && (dev.capabilities.media_control || dev.capabilities.calls)
+                {
+                    if let Err(err) = self.apply_media_audio_target(target).await {
+                        warn!("phone request to change media audio target failed: {err}");
+                    }
+                } else if req.stream == AudioStreamKind::Call as i32 && dev.capabilities.calls {
+                    if let Err(err) = self.apply_call_audio_target(target).await {
+                        warn!("phone request to change call audio target failed: {err}");
+                    }
                 }
             }
             _ => {}
@@ -2071,36 +2248,24 @@ impl DaemonState {
                     Err(e) => IpcResponse::Error { message: e.to_string() },
                 }
             }
-            IpcRequest::SetCallAudioTarget { endpoint_id, target } => {
-                let target_id = match ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
-                    Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
-                };
-                if let Some(ref tel) = state.telephony {
-                    if let Err(e) = tel.set_audio_target(target).await {
-                        return IpcResponse::Error { message: e.to_string() };
-                    }
-                }
-                if state.has_live_link(&target_id).await {
-                    let wire_target = match target {
-                        CallAudioTargetChoice::Laptop => CallAudioTarget::Laptop,
-                        CallAudioTargetChoice::Phone => CallAudioTarget::Phone,
-                    };
-                    let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                    let env = Envelope {
-                        version: PROTOCOL_VERSION,
-                        id,
-                        reply_to: 0,
-                        body: Some(Body::CallAudioRouteRequest(CallAudioRouteRequest {
-                            target: wire_target as i32,
-                        })),
-                    };
-                    let _ = state.send_to_live_peer(&target_id, &env).await;
-                }
-                IpcResponse::Ok {
-                    message: format!("call audio target set to {target:?}"),
-                }
-            }
+            IpcRequest::SetCallAudioTarget {
+                endpoint_id: _,
+                target,
+            } => match state.apply_call_audio_target(target).await {
+                Ok(message) => IpcResponse::Ok { message },
+                Err(e) => IpcResponse::Error {
+                    message: e.to_string(),
+                },
+            },
+            IpcRequest::SetMediaAudioTarget {
+                endpoint_id: _,
+                target,
+            } => match state.apply_media_audio_target(target).await {
+                Ok(message) => IpcResponse::Ok { message },
+                Err(e) => IpcResponse::Error {
+                    message: e.to_string(),
+                },
+            },
             IpcRequest::ListContacts { .. } => IpcResponse::Contacts {
                 contacts: state.contacts.read().await.clone(),
             },
