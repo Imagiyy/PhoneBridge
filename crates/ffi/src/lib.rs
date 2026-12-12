@@ -964,7 +964,12 @@ impl PhoneBridgeCore {
         let qr = QrPayload::from_json(&qr_json).map_err(|e| FfiError::Msg { msg: e.to_string() })?;
 
         let (device, link) = self.rt.block_on(async {
-            let (dev, link) = inner.node.pair_with_qr(&qr).await?;
+            let (mut dev, link) = inner.node.pair_with_qr(&qr).await?;
+            if let Some(existing) = inner.store.get(&dev.endpoint_id) {
+                if !existing.revoked {
+                    dev.capabilities = existing.capabilities;
+                }
+            }
             inner.store.upsert(dev.clone())?;
             inner.install_link(link.clone()).await;
             Ok::<_, anyhow::Error>((dev, link))

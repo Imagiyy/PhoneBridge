@@ -27,8 +27,8 @@ use phonebridge_core::{
     proto::{
         AndroidAppListRequest, Body, CallAudioRouteRequest, CallAudioTarget, ContactListRequest,
         FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
-        NotificationReply, Ping, Pong, RemoteCommandList, RemoteCommandResult, SmsMessagesRequest,
-        SmsSendRequest, SmsThreadsRequest,
+        NotificationReply, PairResponse, Ping, Pong, RemoteCommandList, RemoteCommandResult,
+        SmsMessagesRequest, SmsSendRequest, SmsThreadsRequest,
     },
     sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
@@ -792,6 +792,48 @@ impl DaemonState {
                 if let Some(tx) = self.pending_pings.lock().await.remove(&env.reply_to) {
                     let _ = tx.send(pong);
                 }
+            }
+            Some(Body::PairRequest(req)) => {
+                let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let reject_reason = if req.device_id != peer_str {
+                    Some("endpoint_id mismatch".to_string())
+                } else if req.x25519_pub.len() != 32 {
+                    Some("invalid x25519 key".to_string())
+                } else {
+                    let mut guard = self.pairing_session.lock().await;
+                    match guard.as_mut() {
+                        Some(sess) => sess
+                            .verify_and_consume(&req.token, now_unix_ms())
+                            .err()
+                            .map(|e| e.to_string()),
+                        None => Some("no active pairing session (click '+ Pair new phone' on Desktop first)".into()),
+                    }
+                };
+                let resp = match reject_reason {
+                    None => PairResponse {
+                        accepted: true,
+                        device_id: self.node.endpoint_id().to_string(),
+                        device_name: self.device_name.clone(),
+                        device_kind: DeviceKind::Linux as i32,
+                        x25519_pub: self.identity.x25519_public().to_vec(),
+                        reason: String::new(),
+                    },
+                    Some(reason) => PairResponse {
+                        accepted: false,
+                        device_id: self.node.endpoint_id().to_string(),
+                        device_name: self.device_name.clone(),
+                        device_kind: DeviceKind::Linux as i32,
+                        x25519_pub: Vec::new(),
+                        reason,
+                    },
+                };
+                let resp_env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: env.id,
+                    body: Some(Body::PairResponse(resp)),
+                };
+                let _ = link.send_envelope(&resp_env).await;
             }
             Some(Body::BatteryStatus(b)) if dev.capabilities.battery => {
                 self.peer_battery.write().await.insert(

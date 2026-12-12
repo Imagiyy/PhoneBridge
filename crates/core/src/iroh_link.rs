@@ -200,10 +200,22 @@ impl IrohNode {
         };
         write_framed_envelope(&mut send, &req, MAX_PAIRING_FRAME_BYTES).await?;
 
-        let resp_env = read_framed_envelope(&mut recv, MAX_PAIRING_FRAME_BYTES).await?;
-        let resp = match resp_env.body {
-            Some(Body::PairResponse(r)) => r,
-            other => anyhow::bail!("expected PairResponse, got {other:?}"),
+        let mut resp = None;
+        for _ in 0..16 {
+            let resp_env = tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                read_framed_envelope(&mut recv, MAX_PAIRING_FRAME_BYTES),
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out waiting for pairing response"))??;
+            if let Some(Body::PairResponse(r)) = resp_env.body {
+                resp = Some(r);
+                break;
+            }
+        }
+        let Some(resp) = resp else {
+            conn.close(1u32.into(), b"unexpected_pair_resp");
+            anyhow::bail!("unexpected handshake response from peer (missing PairResponse)");
         };
         if !resp.accepted {
             conn.close(1u32.into(), b"pair_rejected");
@@ -532,8 +544,71 @@ mod tests {
 
         phone_link.close("test done").await;
         host_link.close("test done").await;
+
+        // 4. Re-pairing while already trusted and receiving unsolicited server frame before PairResponse.
+        let offer2 = PairingSession::new_offer(
+            host.endpoint_id(),
+            "fedora-laptop",
+            host_id.x25519_public(),
+            now_unix_ms(),
+        );
+        *session.lock().await = Some(offer2.session);
+        let host_clone = host.clone();
+        let trust_clone = trust.clone();
+        let sess_clone = session.clone();
+        let accept_task =
+            tokio::spawn(async move { host_clone.accept_next(&*trust_clone, Some(&sess_clone)).await });
+        let phone_task = tokio::spawn(async move { phone.pair_with_qr(&offer2.qr).await });
+
+        let host_link2 = match accept_task.await.unwrap().unwrap().unwrap() {
+            AcceptedConnection::Trusted(link) => link,
+            _ => panic!("expected Trusted for already-paired peer"),
+        };
+        // Simulate daemon pushing RemoteCommandList before reading PairRequest.
+        host_link2
+            .send_envelope(&Envelope {
+                version: PROTOCOL_VERSION,
+                id: 1,
+                reply_to: 0,
+                body: Some(Body::Ping(Ping { timestamp_ms: 9 })),
+            })
+            .await
+            .unwrap();
+        let incoming_pair = host_link2.recv_envelope().await.unwrap();
+        let req = match incoming_pair.body {
+            Some(Body::PairRequest(r)) => r,
+            other => panic!("expected PairRequest, got {other:?}"),
+        };
+        let tok_res = {
+            let mut g = session.lock().await;
+            g.as_mut()
+                .unwrap()
+                .verify_and_consume(&req.token, now_unix_ms())
+        };
+        assert!(tok_res.is_ok());
+        host_link2
+            .send_envelope(&Envelope {
+                version: PROTOCOL_VERSION,
+                id: 2,
+                reply_to: incoming_pair.id,
+                body: Some(Body::PairResponse(PairResponse {
+                    accepted: true,
+                    device_id: host.endpoint_id().to_string(),
+                    device_name: "fedora-laptop".into(),
+                    device_kind: DeviceKind::Linux as i32,
+                    x25519_pub: host_id.x25519_public().to_vec(),
+                    reason: String::new(),
+                })),
+            })
+            .await
+            .unwrap();
+
+        let (re_paired, phone_link2) = phone_task.await.unwrap().unwrap();
+        assert_eq!(re_paired.endpoint_id, host.endpoint_id().to_string());
+        phone_link2.close("test done").await;
+        host_link2.close("test done").await;
+
         rogue.close().await;
-        phone.close().await;
         if let Ok(h) = Arc::try_unwrap(host) {
             h.close().await;
         }
