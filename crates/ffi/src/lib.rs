@@ -21,11 +21,15 @@ use phonebridge_core::{
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        AndroidAppEntry, AndroidAppList, BatteryStatus, Body, FileAccept, FileDone, KeyEvent,
-        KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost, Ping,
-        PointerEvent, PointerEventKind, Pong, RemoteCommandExec,
+        AndroidAppEntry, AndroidAppList, BatteryStatus, Body, CallAudioTarget, ContactEntry,
+        ContactList, FileAccept, FileDone, KeyEvent, KeyEventKind, MediaCommand, MediaState,
+        NotificationDismiss, NotificationPost, Ping, PointerEvent, PointerEventKind, Pong,
+        RemoteCommandExec, SmsMessageItem, SmsMessagesResponse, SmsSendResult, SmsThreadSummary,
+        SmsThreadsResponse,
     },
-    sanitize::{is_valid_png_icon, sanitize_desktop_text, validate_package_name},
+    sanitize::{
+        is_valid_png_icon, sanitize_desktop_text, sanitize_dial_number, validate_package_name,
+    },
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
         stream_file_chunks,
@@ -88,6 +92,8 @@ pub struct CapabilityState {
     pub remote_input: bool,
     pub remote_commands: bool,
     pub screen_mirror: bool,
+    pub calls: bool,
+    pub sms: bool,
 }
 
 impl From<&Capabilities> for CapabilityState {
@@ -103,6 +109,8 @@ impl From<&Capabilities> for CapabilityState {
             remote_input: c.remote_input,
             remote_commands: c.remote_commands,
             screen_mirror: c.screen_mirror,
+            calls: c.calls,
+            sms: c.sms,
         }
     }
 }
@@ -175,6 +183,33 @@ pub struct AndroidAppItem {
     pub icon_png: Vec<u8>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ContactItem {
+    pub display_name: String,
+    pub phone_number: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SmsThreadItem {
+    pub thread_id: i64,
+    pub address: String,
+    pub contact_name: String,
+    pub snippet: String,
+    pub date_ms: i64,
+    pub unread_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SmsMessageEntry {
+    pub id: i64,
+    pub thread_id: i64,
+    pub address: String,
+    pub body: String,
+    pub date_ms: i64,
+    pub outgoing: bool,
+    pub read: bool,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum IncomingEvent {
     FindPhone { active: bool },
@@ -187,6 +222,11 @@ pub enum IncomingEvent {
     RemoteCommandsUpdated { commands: Vec<RemoteCommandSpecInfo> },
     RemoteCommandResult { command_id: String, ok: bool, message: String },
     AndroidAppsRequested,
+    ContactsRequested,
+    SmsThreadsRequested { limit: u32 },
+    SmsMessagesRequested { thread_id: i64, limit: u32 },
+    SmsSendRequested { request_id: String, address: String, body: String },
+    CallAudioTargetChanged { target: String },
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -573,6 +613,37 @@ impl NodeInner {
             }
             Some(Body::AndroidAppListRequest(_)) if dev.capabilities.screen_mirror => {
                 self.push_event(IncomingEvent::AndroidAppsRequested);
+            }
+            Some(Body::ContactListRequest(_)) if dev.capabilities.calls || dev.capabilities.sms => {
+                self.push_event(IncomingEvent::ContactsRequested);
+            }
+            Some(Body::SmsThreadsRequest(r)) if dev.capabilities.sms => {
+                self.push_event(IncomingEvent::SmsThreadsRequested {
+                    limit: r.limit.clamp(1, 100),
+                });
+            }
+            Some(Body::SmsMessagesRequest(r)) if dev.capabilities.sms => {
+                self.push_event(IncomingEvent::SmsMessagesRequested {
+                    thread_id: r.thread_id,
+                    limit: r.limit.clamp(1, 200),
+                });
+            }
+            Some(Body::SmsSendRequest(r)) if dev.capabilities.sms => {
+                self.push_event(IncomingEvent::SmsSendRequested {
+                    request_id: r.request_id,
+                    address: r.address,
+                    body: r.body,
+                });
+            }
+            Some(Body::CallAudioRouteRequest(r)) if dev.capabilities.calls => {
+                let target = if r.target == CallAudioTarget::Phone as i32 {
+                    "phone"
+                } else {
+                    "laptop"
+                };
+                self.push_event(IncomingEvent::CallAudioTargetChanged {
+                    target: target.to_string(),
+                });
             }
             _ => {}
         }
@@ -1417,6 +1488,130 @@ impl PhoneBridgeCore {
                     )
                     .await;
             }
+            Ok(())
+        })
+    }
+
+    pub fn send_contacts(&self, contacts: Vec<ContactItem>) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let entries: Vec<ContactEntry> = contacts
+            .into_iter()
+            .filter_map(|c| {
+                let num = sanitize_dial_number(&c.phone_number).ok()?;
+                let name = sanitize_desktop_text(&c.display_name, &num);
+                Some(ContactEntry {
+                    display_name: name,
+                    phone_number: num,
+                })
+            })
+            .collect();
+
+        const BATCH_SIZE: usize = 100;
+        let total = entries.len();
+        self.rt.block_on(async move {
+            if total == 0 {
+                inner
+                    .broadcast_if(
+                        |c| c.calls || c.sms,
+                        Body::ContactList(ContactList {
+                            contacts: Vec::new(),
+                            clear_existing: true,
+                            has_more: false,
+                        }),
+                    )
+                    .await;
+                return Ok(());
+            }
+            let chunks = total.div_ceil(BATCH_SIZE);
+            for (idx, chunk) in entries.chunks(BATCH_SIZE).enumerate() {
+                inner
+                    .broadcast_if(
+                        |c| c.calls || c.sms,
+                        Body::ContactList(ContactList {
+                            contacts: chunk.to_vec(),
+                            clear_existing: idx == 0,
+                            has_more: idx + 1 < chunks,
+                        }),
+                    )
+                    .await;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn send_sms_threads(&self, threads: Vec<SmsThreadItem>) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let items: Vec<SmsThreadSummary> = threads
+            .into_iter()
+            .take(100)
+            .map(|t| SmsThreadSummary {
+                thread_id: t.thread_id,
+                address: t.address,
+                contact_name: sanitize_desktop_text(&t.contact_name, ""),
+                snippet: t.snippet,
+                date_ms: t.date_ms,
+                unread_count: t.unread_count,
+            })
+            .collect();
+        self.rt.block_on(async move {
+            inner
+                .broadcast_if(|c| c.sms, Body::SmsThreadsResponse(SmsThreadsResponse { threads: items }))
+                .await;
+            Ok(())
+        })
+    }
+
+    pub fn send_sms_messages(
+        &self,
+        thread_id: i64,
+        messages: Vec<SmsMessageEntry>,
+    ) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let items: Vec<SmsMessageItem> = messages
+            .into_iter()
+            .take(200)
+            .map(|m| SmsMessageItem {
+                id: m.id,
+                thread_id: m.thread_id,
+                address: m.address,
+                body: m.body,
+                date_ms: m.date_ms,
+                outgoing: m.outgoing,
+                read: m.read,
+            })
+            .collect();
+        self.rt.block_on(async move {
+            inner
+                .broadcast_if(
+                    |c| c.sms,
+                    Body::SmsMessagesResponse(SmsMessagesResponse {
+                        thread_id,
+                        messages: items,
+                    }),
+                )
+                .await;
+            Ok(())
+        })
+    }
+
+    pub fn send_sms_result(
+        &self,
+        request_id: String,
+        ok: bool,
+        message: String,
+    ) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        self.rt.block_on(async move {
+            inner
+                .broadcast_if(
+                    |c| c.sms,
+                    Body::SmsSendResult(SmsSendResult {
+                        request_id,
+                        ok,
+                        message,
+                    }),
+                )
+                .await;
             Ok(())
         })
     }

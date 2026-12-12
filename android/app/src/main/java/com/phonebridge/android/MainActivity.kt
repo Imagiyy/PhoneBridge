@@ -181,6 +181,9 @@ fun PhoneBridgeApp(
                 PackageManager.PERMISSION_GRANTED,
         )
     }
+    var callsSmsPermGranted by remember {
+        mutableStateOf(SmsContactsHelper.hasAllPermissions(context))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -193,6 +196,7 @@ fun PhoneBridgeApp(
                 notifPermGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
+                callsSmsPermGranted = SmsContactsHelper.hasAllPermissions(context)
                 if (listenerOn) {
                     runCatching {
                         NotificationListenerService.requestRebind(
@@ -246,6 +250,20 @@ fun PhoneBridgeApp(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) showScanner = true else feedback = "Camera permission denied"
+    }
+
+    val callsSmsPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = SmsContactsHelper.hasAllPermissions(context)
+        callsSmsPermGranted = allGranted
+        feedback = if (allGranted) {
+            PhoneBridgeService.syncContactsNow(context)
+            "Contacts & SMS permissions granted"
+        } else {
+            val count = results.values.count { it }
+            "Granted $count of ${results.size} Contacts/SMS permissions"
+        }
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -392,6 +410,7 @@ fun PhoneBridgeApp(
                     cdmAssociated = cdmAssociated,
                     notifListenerEnabled = notifEnabled,
                     notifPermGranted = notifPermGranted,
+                    callsSmsPermGranted = callsSmsPermGranted,
                     onScanQr = {
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         if (hasCam) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
@@ -443,6 +462,9 @@ fun PhoneBridgeApp(
                         } else {
                             "Nothing new to sync (or clipboard disabled)"
                         }
+                    },
+                    onGrantCallsSms = {
+                        callsSmsPermLauncher.launch(SmsContactsHelper.REQUIRED_CALLS_SMS_PERMS)
                     },
                 )
                 1 -> ActivityTab(
@@ -509,6 +531,15 @@ fun PhoneBridgeApp(
                             feedback = res.fold(
                                 onSuccess = { n -> "Synced $n Android apps to PC" },
                                 onFailure = { "App sync failed: ${it.message}" },
+                            )
+                        }
+                    },
+                    onSyncContacts = {
+                        feedback = "Syncing contacts to PC..."
+                        PhoneBridgeService.syncContactsNow(context) { res ->
+                            feedback = res.fold(
+                                onSuccess = { n -> "Synced $n contacts to PC" },
+                                onFailure = { "Contact sync failed: ${it.message}" },
                             )
                         }
                     },
@@ -783,6 +814,7 @@ private fun OverviewTab(
     cdmAssociated: Boolean,
     notifListenerEnabled: Boolean,
     notifPermGranted: Boolean,
+    callsSmsPermGranted: Boolean,
     onScanQr: () -> Unit,
     onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
@@ -792,6 +824,7 @@ private fun OverviewTab(
     onOpenNotifListener: () -> Unit,
     onRequestShizuku: () -> Unit,
     onSyncClipboard: () -> Unit,
+    onGrantCallsSms: () -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -923,6 +956,14 @@ private fun OverviewTab(
                     actionLabel = if (state.shizukuGranted) "Active" else "Grant",
                     enabled = !state.shizukuGranted,
                     onAction = onRequestShizuku,
+                )
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                PermissionRow(
+                    title = "Contacts & SMS permissions",
+                    subtitle = if (callsSmsPermGranted) "Granted · caller ID & standard SMS enabled" else "Needed for caller names & SMS sync",
+                    actionLabel = if (callsSmsPermGranted) "Granted" else "Grant",
+                    enabled = !callsSmsPermGranted,
+                    onAction = onGrantCallsSms,
                 )
             }
         }
@@ -1670,6 +1711,7 @@ private fun DevicesTab(
     onRevoke: (PeerInfo) -> Unit,
     onToggleCap: (String, String, Boolean) -> Unit,
     onSyncApps: () -> Unit,
+    onSyncContacts: () -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -1798,6 +1840,34 @@ private fun DevicesTab(
                                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 )
                                 SubtleButton("Sync apps") { onSyncApps() }
+                            }
+                        }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Calls & Contacts",
+                            subtitle = "Caller names, dial & HFP audio routing",
+                            checked = peer.capabilities.calls,
+                        ) { onToggleCap(peer.endpointId, "calls", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "SMS messaging",
+                            subtitle = "Standard SMS threads & send (RCS via notification reply)",
+                            checked = peer.capabilities.sms,
+                        ) { onToggleCap(peer.endpointId, "sms", it) }
+                        if (peer.capabilities.calls || peer.capabilities.sms) {
+                            HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Contact names & numbers",
+                                    fontSize = 13.sp,
+                                    color = BridgePalette.MutedInk,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                SubtleButton("Sync contacts") { onSyncContacts() }
                             }
                         }
                     }

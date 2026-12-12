@@ -65,6 +65,63 @@ pub fn is_valid_png_icon(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.len() <= MAX_APP_ICON_BYTES && bytes.starts_with(PNG_MAGIC)
 }
 
+/// Validates and strips formatting punctuation from a dial/SMS phone number (`+`, digits, `*`, `#`).
+pub fn sanitize_dial_number(raw: &str) -> Result<String, &'static str> {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if matches!(ch, ' ' | '-' | '.' | '(' | ')') {
+            continue;
+        }
+        if ch == '+' && out.is_empty() {
+            out.push(ch);
+        } else if ch.is_ascii_digit() || matches!(ch, '*' | '#') {
+            out.push(ch);
+        } else {
+            return Err("phone number contains invalid characters");
+        }
+    }
+    let has_digit = out.chars().any(|c| c.is_ascii_digit());
+    if !has_digit || out.len() > 32 {
+        return Err("phone number must have 1..=32 dial characters");
+    }
+    Ok(out)
+}
+
+/// Validates DTMF tone characters (`0-9`, `*`, `#`, `A-D`).
+pub fn sanitize_dtmf_tones(raw: &str) -> Result<String, &'static str> {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        let up = ch.to_ascii_uppercase();
+        if up.is_ascii_digit() || matches!(up, '*' | '#' | 'A' | 'B' | 'C' | 'D') {
+            out.push(up);
+        } else {
+            return Err("DTMF tones may only contain 0-9, *, #, A-D");
+        }
+    }
+    if out.is_empty() || out.len() > 32 {
+        return Err("DTMF tone string must be 1..=32 characters");
+    }
+    Ok(out)
+}
+
+/// Returns true when two phone numbers refer to the same subscriber (matching exact digits or
+/// trailing subscriber suffix of at least 7..=10 digits so country/trunk prefixes match cleanly).
+pub fn phone_numbers_match(a: &str, b: &str) -> bool {
+    let da: String = a.chars().filter(|c| c.is_ascii_digit()).collect();
+    let db: String = b.chars().filter(|c| c.is_ascii_digit()).collect();
+    if da.is_empty() || db.is_empty() {
+        return false;
+    }
+    if da == db {
+        return true;
+    }
+    let suffix_len = da.len().min(db.len()).min(10);
+    if suffix_len < 7 {
+        return false;
+    }
+    da[da.len() - suffix_len..] == db[db.len() - suffix_len..]
+}
+
 /// Sanitizes an untrusted remote filename into a safe single path component.
 pub fn sanitize_filename(raw: &str) -> Result<String, &'static str> {
     let stripped = raw.rsplit(['/', '\\']).next().unwrap_or("");
@@ -149,6 +206,18 @@ mod tests {
         assert!(is_valid_png_icon(b"\x89PNG\r\n\x1a\nrest"));
         assert!(!is_valid_png_icon(b"not-a-png"));
         assert!(!is_valid_png_icon(&[]));
+    }
+
+    #[test]
+    fn validates_dial_numbers_dtmf_and_contact_matching() {
+        assert_eq!(sanitize_dial_number("+91 (987) 654-3210").unwrap(), "+919876543210");
+        assert_eq!(sanitize_dial_number("*#06#").unwrap(), "*#06#");
+        assert!(sanitize_dial_number("<1234>").is_err());
+        assert!(sanitize_dial_number("").is_err());
+        assert_eq!(sanitize_dtmf_tones("12#a").unwrap(), "12#A");
+        assert!(sanitize_dtmf_tones("12x").is_err());
+        assert!(phone_numbers_match("+91 98765 43210", "09876543210"));
+        assert!(!phone_numbers_match("1234567", "7654321"));
     }
 }
 

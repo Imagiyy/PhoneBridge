@@ -21,12 +21,18 @@ pub enum DesktopNotifEvent {
         endpoint_id: String,
         notif_id: String,
     },
+    CallAction {
+        call_path: String,
+        action: String,
+    },
 }
 
 #[derive(Clone)]
 struct NotifMaps {
     by_remote: HashMap<(String, String), u32>,
     by_desktop: HashMap<u32, (String, String)>,
+    call_by_path: HashMap<String, u32>,
+    call_by_desktop: HashMap<u32, String>,
 }
 
 /// Manages mirrored phone notifications on the desktop notification daemon.
@@ -43,6 +49,8 @@ impl NotificationBridge {
         let maps = Arc::new(Mutex::new(NotifMaps {
             by_remote: HashMap::new(),
             by_desktop: HashMap::new(),
+            call_by_path: HashMap::new(),
+            call_by_desktop: HashMap::new(),
         }));
         let recent = Arc::new(RwLock::new(Vec::new()));
 
@@ -164,6 +172,82 @@ impl NotificationBridge {
         Ok(())
     }
 
+    /// Shows or updates a high-urgency incoming call notification with Answer/Reject action buttons.
+    pub async fn show_incoming_call(
+        &self,
+        call_path: &str,
+        caller_display: &str,
+        phone_number: &str,
+    ) -> Result<()> {
+        let replace_id = self
+            .maps
+            .lock()
+            .await
+            .call_by_path
+            .get(call_path)
+            .copied()
+            .unwrap_or(0);
+
+        let title = if caller_display.is_empty() {
+            "Incoming call".to_string()
+        } else {
+            format!("Incoming call: {caller_display}")
+        };
+        let body = if phone_number.is_empty() || phone_number == caller_display {
+            "Answer on laptop or reject".to_string()
+        } else {
+            phone_number.to_string()
+        };
+
+        let actions = vec!["answer", "Answer", "reject", "Reject"];
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Variant::from("phonebridge"));
+        hints.insert("category", Variant::from("call.incoming"));
+        hints.insert("urgency", Variant::from(2u8));
+        hints.insert("resident", Variant::from(true));
+
+        let proxy = self.proxy().await?;
+        let desktop_id: u32 = proxy
+            .call(
+                "Notify",
+                &(
+                    "PhoneBridge",
+                    replace_id,
+                    "call-start",
+                    title.as_str(),
+                    body.as_str(),
+                    actions,
+                    hints,
+                    0i32,
+                ),
+            )
+            .await?;
+
+        let mut maps = self.maps.lock().await;
+        maps.call_by_path.insert(call_path.to_string(), desktop_id);
+        maps.call_by_desktop
+            .insert(desktop_id, call_path.to_string());
+        Ok(())
+    }
+
+    /// Closes an incoming call notification once the call is answered, rejected, or ends.
+    pub async fn close_incoming_call(&self, call_path: &str) -> Result<()> {
+        let desktop_id = {
+            let mut maps = self.maps.lock().await;
+            if let Some(id) = maps.call_by_path.remove(call_path) {
+                maps.call_by_desktop.remove(&id);
+                Some(id)
+            } else {
+                None
+            }
+        };
+        if let Some(id) = desktop_id {
+            let proxy = self.proxy().await?;
+            let _: () = proxy.call("CloseNotification", &(id,)).await?;
+        }
+        Ok(())
+    }
+
     /// Closes a desktop notification when dismissed on the phone or GUI.
     pub async fn close_from_remote(&self, endpoint_id: &str, notif_id: &str) -> Result<()> {
         let key = (endpoint_id.to_string(), notif_id.to_string());
@@ -234,7 +318,19 @@ impl NotificationBridge {
                 }
                 "ActionInvoked" => {
                     if let Ok((desktop_id, action)) = msg.body().deserialize::<(u32, String)>() {
-                        if action == "dismiss" {
+                        if let Some(call_path) = {
+                            let mut maps = self.maps.lock().await;
+                            let path = maps.call_by_desktop.remove(&desktop_id);
+                            if let Some(ref cp) = path {
+                                maps.call_by_path.remove(cp);
+                            }
+                            path
+                        } {
+                            let _ = proxy.call::<_, _, ()>("CloseNotification", &(desktop_id,)).await;
+                            if action == "answer" || action == "reject" {
+                                let _ = tx.send(DesktopNotifEvent::CallAction { call_path, action });
+                            }
+                        } else if action == "dismiss" {
                             if let Some((endpoint_id, notif_id)) =
                                 self.take_by_desktop(desktop_id).await
                             {
@@ -249,6 +345,12 @@ impl NotificationBridge {
                 }
                 "NotificationClosed" => {
                     if let Ok((desktop_id, _reason)) = msg.body().deserialize::<(u32, u32)>() {
+                        {
+                            let mut maps = self.maps.lock().await;
+                            if let Some(cp) = maps.call_by_desktop.remove(&desktop_id) {
+                                maps.call_by_path.remove(&cp);
+                            }
+                        }
                         if let Some((endpoint_id, notif_id)) =
                             self.take_by_desktop(desktop_id).await
                         {

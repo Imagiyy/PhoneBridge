@@ -11,11 +11,13 @@ pub mod pb {
 
 pub use pb::{
     envelope::Body, AndroidAppEntry, AndroidAppList, AndroidAppListRequest, BatteryStatus,
-    ClipboardUpdate, DeviceKind, Envelope, Error as ProtoError, FileAccept, FileChunk, FileDone,
+    CallAudioRouteRequest, CallAudioTarget, ClipboardUpdate, ContactEntry, ContactList,
+    ContactListRequest, DeviceKind, Envelope, Error as ProtoError, FileAccept, FileChunk, FileDone,
     FileOffer, FindPhone, KeyEvent, KeyEventKind, MediaCommand, MediaState, NotificationDismiss,
     NotificationPost, NotificationReply, PairRequest, PairResponse, Ping, PointerEvent,
     PointerEventKind, Pong, RemoteCommandExec, RemoteCommandList, RemoteCommandResult,
-    RemoteCommandSpec,
+    RemoteCommandSpec, SmsMessageItem, SmsMessagesRequest, SmsMessagesResponse, SmsSendRequest,
+    SmsSendResult, SmsThreadSummary, SmsThreadsRequest, SmsThreadsResponse,
 };
 
 /// Wire protocol version for Phase 1+.
@@ -154,6 +156,34 @@ mod tests {
                 }],
                 clear_existing: true,
                 has_more: false,
+            })),
+        };
+        let mut buf = Vec::new();
+        write_framed_envelope(&mut buf, &env, MAX_FRAME_BYTES)
+            .await
+            .unwrap();
+        let mut cursor = std::io::Cursor::new(buf);
+        let decoded = read_framed_envelope(&mut cursor, MAX_FRAME_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(decoded, env);
+    }
+
+    #[tokio::test]
+    async fn round_trip_sms_threads_envelope() {
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id: 88,
+            reply_to: 12,
+            body: Some(Body::SmsThreadsResponse(SmsThreadsResponse {
+                threads: vec![SmsThreadSummary {
+                    thread_id: 5,
+                    address: "+15550100".into(),
+                    contact_name: "Alice".into(),
+                    snippet: "hello".into(),
+                    date_ms: 1_700_000_000_000,
+                    unread_count: 1,
+                }],
             })),
         };
         let mut buf = Vec::new();

@@ -89,6 +89,112 @@ pub enum IpcRequest {
     },
     ListScrcpySessions,
     ListV4l2Sinks,
+    TelephonyStatus,
+    DialCall {
+        endpoint_id: Option<String>,
+        number: String,
+    },
+    AnswerCall {
+        endpoint_id: Option<String>,
+        call_path: Option<String>,
+    },
+    HangupCall {
+        endpoint_id: Option<String>,
+        call_path: Option<String>,
+    },
+    SendDtmf {
+        endpoint_id: Option<String>,
+        tones: String,
+    },
+    SetCallAudioTarget {
+        endpoint_id: Option<String>,
+        target: CallAudioTargetChoice,
+    },
+    ListContacts {
+        endpoint_id: Option<String>,
+    },
+    SyncContacts {
+        endpoint_id: Option<String>,
+    },
+    ListSmsThreads {
+        endpoint_id: Option<String>,
+        refresh: Option<bool>,
+    },
+    ListSmsMessages {
+        endpoint_id: Option<String>,
+        thread_id: i64,
+        refresh: Option<bool>,
+    },
+    SendSms {
+        endpoint_id: Option<String>,
+        address: String,
+        body: String,
+    },
+    Doctor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallAudioTargetChoice {
+    Laptop,
+    Phone,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveCallInfo {
+    pub call_path: String,
+    pub gateway_path: String,
+    pub phone_number: String,
+    pub contact_name: Option<String>,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelephonySnapshot {
+    pub gateway_path: Option<String>,
+    pub bluetooth_address: Option<String>,
+    pub sco_state: Option<String>,
+    pub reject_sco: Option<bool>,
+    pub audio_target: CallAudioTargetChoice,
+    pub calls: Vec<ActiveCallInfo>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactInfo {
+    pub display_name: String,
+    pub phone_number: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmsThreadInfo {
+    pub endpoint_id: String,
+    pub thread_id: i64,
+    pub address: String,
+    pub contact_name: String,
+    pub snippet: String,
+    pub date_ms: i64,
+    pub unread_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmsMessageInfo {
+    pub id: i64,
+    pub thread_id: i64,
+    pub address: String,
+    pub body: String,
+    pub date_ms: i64,
+    pub outgoing: bool,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    pub name: String,
+    pub ok: bool,
+    pub status: String,
+    pub detail: String,
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +303,23 @@ pub enum IpcResponse {
         sinks: Vec<V4l2SinkInfo>,
         loopback_loaded: bool,
         help: Option<String>,
+    },
+    TelephonyStatus {
+        snapshot: TelephonySnapshot,
+    },
+    Contacts {
+        contacts: Vec<ContactInfo>,
+    },
+    SmsThreads {
+        threads: Vec<SmsThreadInfo>,
+    },
+    SmsMessages {
+        thread_id: i64,
+        messages: Vec<SmsMessageInfo>,
+    },
+    Doctor {
+        checks: Vec<DoctorCheck>,
+        summary: String,
     },
     Ok {
         message: String,

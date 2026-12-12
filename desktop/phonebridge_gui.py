@@ -546,7 +546,14 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._apps_fingerprint: tuple[Any, ...] | None = None
         self._sessions_fingerprint: list[tuple[Any, ...]] | None = None
         self._v4l2_fingerprint: tuple[Any, ...] | None = None
+        self._tel_fingerprint: tuple[Any, ...] | None = None
+        self._threads_fingerprint: list[tuple[Any, ...]] | None = None
+        self._msgs_fingerprint: tuple[Any, ...] | None = None
         self.synced_apps: list[dict[str, Any]] = []
+        self.synced_contacts: list[dict[str, Any]] = []
+        self.synced_threads: list[dict[str, Any]] = []
+        self.selected_sms_thread_id: int | None = None
+        self.selected_sms_address: str = ""
         self.v4l2_sink_values: list[str | None] = [None]
         self._updating_switches = False
         self._toast_timer: int = 0
@@ -582,6 +589,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self.stack.add_named(self._build_activity_page(), "activity")
         self.stack.add_named(self._build_files_page(), "files")
         self.stack.add_named(self._build_apps_page(), "apps")
+        self.stack.add_named(self._build_calls_page(), "calls")
         self.stack.add_named(self._build_devices_page(), "devices")
 
         self._switch_page("overview")
@@ -619,6 +627,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("activity", "alarm-symbolic", "Activity"),
             ("files", "folder-symbolic", "Files"),
             ("apps", "video-display-symbolic", "Apps & Mirror"),
+            ("calls", "call-start-symbolic", "Calls & SMS"),
             ("devices", "phone-symbolic", "Devices"),
         ]
         for key, icon_name, label in nav_items:
@@ -1091,6 +1100,179 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         return page
 
+    # -------------------------------------------------------- Calls & SMS Page
+
+    def _build_calls_page(self) -> Gtk.ScrolledWindow:
+        page, inner = self._page_container()
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Calls & SMS", xalign=0)
+        title.add_css_class("pb-page-title")
+        title.set_hexpand(True)
+        hdr.append(title)
+
+        self.calls_status_pill = self._make_status_pill()
+        hdr.append(self.calls_status_pill)
+
+        ref_btn = Gtk.Button(label="Refresh")
+        ref_btn.add_css_class("pb-btn")
+        ref_btn.connect("clicked", self._on_refresh_calls_sms)
+        hdr.append(ref_btn)
+        inner.append(hdr)
+
+        self.calls_warn_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.calls_warn_banner.add_css_class("pb-banner-warn")
+        self.calls_warn_banner.add_css_class("pb-pad-banner")
+        c_warn_lbl = Gtk.Label(label="Calls or SMS capability is off for this phone.", xalign=0)
+        c_warn_lbl.set_hexpand(True)
+        c_enable_btn = Gtk.Button(label="Enable Calls & SMS")
+        c_enable_btn.add_css_class("pb-btn")
+        c_enable_btn.connect("clicked", self._on_enable_calls_sms)
+        self.calls_warn_banner.append(c_warn_lbl)
+        self.calls_warn_banner.append(c_enable_btn)
+        self.calls_warn_banner.set_visible(False)
+        inner.append(self.calls_warn_banner)
+
+        # Telephony / Dialer card
+        tel_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        tel_card.add_css_class("pb-card")
+        tel_card.add_css_class("pb-pad-card")
+
+        tel_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tel_hdr = Gtk.Label(label="TELEPHONY & CALL AUDIO", xalign=0)
+        tel_hdr.add_css_class("pb-micro-label")
+        tel_hdr.set_hexpand(True)
+        tel_top.append(tel_hdr)
+
+        self.audio_laptop_btn = Gtk.Button(label="Audio: Laptop")
+        self.audio_laptop_btn.add_css_class("pb-btn-accent")
+        self.audio_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
+        tel_top.append(self.audio_laptop_btn)
+
+        self.audio_phone_btn = Gtk.Button(label="Audio: Phone")
+        self.audio_phone_btn.add_css_class("pb-btn")
+        self.audio_phone_btn.connect("clicked", lambda _b: self._on_set_audio_target("phone"))
+        tel_top.append(self.audio_phone_btn)
+        tel_card.append(tel_top)
+
+        self.tel_status_lbl = Gtk.Label(label="Checking PipeWire HFP gateway...", xalign=0)
+        self.tel_status_lbl.add_css_class("pb-muted")
+        self.tel_status_lbl.set_wrap(True)
+        tel_card.append(self.tel_status_lbl)
+
+        self.active_call_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.active_call_box.add_css_class("pb-row-divider")
+        self.active_call_box.set_margin_top(6)
+        self.active_call_box.set_visible(False)
+        self.active_call_lbl = Gtk.Label(label="", xalign=0)
+        self.active_call_lbl.add_css_class("pb-title-sm")
+        self.active_call_lbl.set_hexpand(True)
+        self.active_call_box.append(self.active_call_lbl)
+
+        self.answer_call_btn = Gtk.Button(label="Answer")
+        self.answer_call_btn.add_css_class("pb-btn-accent")
+        self.answer_call_btn.connect("clicked", self._on_answer_call)
+        self.active_call_box.append(self.answer_call_btn)
+
+        self.hangup_call_btn = Gtk.Button(label="Hangup")
+        self.hangup_call_btn.add_css_class("pb-btn-danger")
+        self.hangup_call_btn.connect("clicked", self._on_hangup_call)
+        self.active_call_box.append(self.hangup_call_btn)
+
+        self.dtmf_entry = Gtk.Entry(placeholder_text="DTMF")
+        self.dtmf_entry.add_css_class("pb-entry")
+        self.dtmf_entry.set_size_request(90, -1)
+        self.dtmf_entry.connect("activate", self._on_send_dtmf)
+        self.active_call_box.append(self.dtmf_entry)
+
+        dtmf_btn = Gtk.Button(label="Tones")
+        dtmf_btn.add_css_class("pb-btn")
+        dtmf_btn.connect("clicked", self._on_send_dtmf)
+        self.active_call_box.append(dtmf_btn)
+        tel_card.append(self.active_call_box)
+
+        dial_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.dial_entry = Gtk.Entry(placeholder_text="Enter number or search contact name...")
+        self.dial_entry.add_css_class("pb-entry")
+        self.dial_entry.set_hexpand(True)
+        self.dial_entry.connect("changed", lambda _e: self._render_contact_suggestions())
+        self.dial_entry.connect("activate", self._on_dial_clicked)
+        dial_row.append(self.dial_entry)
+
+        dial_btn = Gtk.Button(label="Call")
+        dial_btn.add_css_class("pb-btn-accent")
+        dial_btn.connect("clicked", self._on_dial_clicked)
+        dial_row.append(dial_btn)
+        tel_card.append(dial_row)
+
+        self.contact_suggestions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tel_card.append(self.contact_suggestions_box)
+        inner.append(tel_card)
+
+        # SMS Threads + Messages card
+        sms_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        sms_hdr.set_margin_top(4)
+        s_lbl = Gtk.Label(label="SMS CONVERSATIONS", xalign=0)
+        s_lbl.add_css_class("pb-micro-label")
+        s_lbl.set_hexpand(True)
+        sms_hdr.append(s_lbl)
+
+        rcs_note = Gtk.Label(label="Standard SMS synced · RCS via notification reply")
+        rcs_note.add_css_class("pb-muted")
+        sms_hdr.append(rcs_note)
+
+        new_sms_btn = Gtk.Button(label="New SMS")
+        new_sms_btn.add_css_class("pb-btn")
+        new_sms_btn.connect("clicked", self._on_new_sms_clicked)
+        sms_hdr.append(new_sms_btn)
+        inner.append(sms_hdr)
+
+        sms_split = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        sms_split.set_vexpand(True)
+
+        threads_scroll = Gtk.ScrolledWindow()
+        threads_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        threads_scroll.set_size_request(260, 290)
+        threads_scroll.add_css_class("pb-card")
+        self.sms_threads_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        threads_scroll.set_child(self.sms_threads_box)
+        sms_split.append(threads_scroll)
+
+        conv_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        conv_card.add_css_class("pb-card")
+        conv_card.add_css_class("pb-pad-card")
+        conv_card.set_hexpand(True)
+
+        self.sms_recipient_entry = Gtk.Entry(placeholder_text="Select a thread or enter recipient number...")
+        self.sms_recipient_entry.add_css_class("pb-entry")
+        conv_card.append(self.sms_recipient_entry)
+
+        msgs_scroll = Gtk.ScrolledWindow()
+        msgs_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        msgs_scroll.set_vexpand(True)
+        msgs_scroll.set_min_content_height(210)
+        self.sms_messages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        msgs_scroll.set_child(self.sms_messages_box)
+        conv_card.append(msgs_scroll)
+
+        send_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.sms_compose_entry = Gtk.Entry(placeholder_text="Write SMS message...")
+        self.sms_compose_entry.add_css_class("pb-entry")
+        self.sms_compose_entry.set_hexpand(True)
+        self.sms_compose_entry.connect("activate", self._on_send_sms_clicked)
+        send_row.append(self.sms_compose_entry)
+
+        send_sms_btn = Gtk.Button(label="Send SMS")
+        send_sms_btn.add_css_class("pb-btn-accent")
+        send_sms_btn.connect("clicked", self._on_send_sms_clicked)
+        send_row.append(send_sms_btn)
+        conv_card.append(send_row)
+
+        sms_split.append(conv_card)
+        inner.append(sms_split)
+
+        return page
+
     # ------------------------------------------------------------- Devices Page
 
     def _build_devices_page(self) -> Gtk.ScrolledWindow:
@@ -1158,6 +1340,8 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("remote_input", "Remote input", "Phone touchpad and keyboard"),
             ("remote_commands", "Remote commands", "Allowlisted actions only"),
             ("screen_mirror", "Screen mirror & apps", "Launch Android apps & webcam"),
+            ("calls", "Calls & Contacts", "Place/answer calls & caller names"),
+            ("sms", "SMS messaging", "Read threads & send standard SMS"),
         ]
         self.cap_switches: dict[str, Gtk.Switch] = {}
         for idx, (key, title_txt, sub_txt) in enumerate(cap_specs):
@@ -1275,9 +1459,23 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 apps_res = ipc_call({"cmd": "list_apps", "endpoint_id": None})
                 sess_res = ipc_call({"cmd": "list_scrcpy_sessions"})
                 v4l2_res = ipc_call({"cmd": "list_v4l2_sinks"})
+                tel_res = ipc_call({"cmd": "telephony_status"})
+                contacts_res = ipc_call({"cmd": "list_contacts", "endpoint_id": None})
+                threads_res = ipc_call({"cmd": "list_sms_threads", "endpoint_id": self.selected_ep, "refresh": False})
+                msgs_res = (
+                    ipc_call({
+                        "cmd": "list_sms_messages",
+                        "endpoint_id": self.selected_ep,
+                        "thread_id": self.selected_sms_thread_id,
+                        "refresh": False,
+                    })
+                    if self.selected_sms_thread_id is not None
+                    else {"type": "sms_messages", "thread_id": -1, "messages": []}
+                )
                 GLib.idle_add(
                     lambda: self._apply_snapshot(
-                        devs_res, notif_res, tx_res, act_res, media_res, apps_res, sess_res, v4l2_res
+                        devs_res, notif_res, tx_res, act_res, media_res, apps_res, sess_res, v4l2_res,
+                        tel_res, contacts_res, threads_res, msgs_res,
                     )
                     and False
                 )
@@ -1306,6 +1504,10 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         apps_res: dict[str, Any],
         sess_res: dict[str, Any],
         v4l2_res: dict[str, Any],
+        tel_res: dict[str, Any],
+        contacts_res: dict[str, Any],
+        threads_res: dict[str, Any],
+        msgs_res: dict[str, Any],
     ) -> None:
         if devs_res.get("type") == "devices":
             self.devices = devs_res.get("devices", [])
@@ -1321,6 +1523,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._update_notifications(notif_res.get("notifications", []))
         self._update_files(dev, tx_res.get("transfers", []))
         self._update_apps_page(dev, apps_res, sess_res, v4l2_res)
+        self._update_calls_page(dev, tel_res, contacts_res, threads_res, msgs_res)
         self._update_devices_page(dev)
 
     def _update_status_pills(self, dev: dict[str, Any] | None) -> None:
@@ -1335,13 +1538,14 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 (self.act_status_pill, short_txt),
                 (self.files_status_pill, short_txt),
                 (self.apps_status_pill, short_txt),
+                (self.calls_status_pill, short_txt),
             ):
                 pill.set_label(txt)
                 pill.remove_css_class("pb-pill-off")
                 pill.add_css_class("pb-pill-ok")
         else:
             txt = "● Offline" if dev else "● Not paired"
-            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill, self.apps_status_pill):
+            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill, self.apps_status_pill, self.calls_status_pill):
                 pill.set_label(txt)
                 pill.remove_css_class("pb-pill-ok")
                 pill.add_css_class("pb-pill-off")
@@ -1756,6 +1960,256 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._run_ipc(
             {"cmd": "stop_scrcpy", "session_id": session_id},
             lambda r: self._show_toast(r.get("message", "Stopped")) or self.refresh_all(),
+        )
+
+    def _update_calls_page(
+        self,
+        dev: dict[str, Any] | None,
+        tel_res: dict[str, Any],
+        contacts_res: dict[str, Any],
+        threads_res: dict[str, Any],
+        msgs_res: dict[str, Any],
+    ) -> None:
+        if dev:
+            caps = dev.get("capabilities", {})
+            self.calls_warn_banner.set_visible(not (caps.get("calls") and caps.get("sms")))
+        else:
+            self.calls_warn_banner.set_visible(False)
+
+        if contacts_res.get("type") == "contacts":
+            self.synced_contacts = contacts_res.get("contacts", [])
+            self._render_contact_suggestions()
+
+        snap = tel_res.get("snapshot", {}) if tel_res.get("type") == "telephony_status" else {}
+        target = snap.get("audio_target", "laptop")
+        if target == "phone":
+            self.audio_laptop_btn.remove_css_class("pb-btn-accent")
+            self.audio_laptop_btn.add_css_class("pb-btn")
+            self.audio_phone_btn.remove_css_class("pb-btn")
+            self.audio_phone_btn.add_css_class("pb-btn-accent")
+        else:
+            self.audio_phone_btn.remove_css_class("pb-btn-accent")
+            self.audio_phone_btn.add_css_class("pb-btn")
+            self.audio_laptop_btn.remove_css_class("pb-btn")
+            self.audio_laptop_btn.add_css_class("pb-btn-accent")
+
+        gw = snap.get("gateway_path")
+        sco = snap.get("sco_state") or "idle"
+        calls = snap.get("calls", [])
+        tel_fp = (gw, sco, target, tuple((c.get("call_path"), c.get("state"), c.get("contact_name")) for c in calls))
+        if tel_fp != self._tel_fingerprint:
+            self._tel_fingerprint = tel_fp
+            if gw:
+                self.tel_status_lbl.set_label(
+                    f"HFP gateway ready: {gw} · SCO: {sco} · Target: {target.capitalize()}"
+                )
+            else:
+                self.tel_status_lbl.set_label(
+                    "No Bluetooth HFP gateway active. Pair & connect phone Bluetooth for laptop call audio."
+                )
+            if calls:
+                c = calls[0]
+                who = c.get("contact_name") or c.get("phone_number") or "Unknown"
+                num = c.get("phone_number") or ""
+                extra = f" ({num})" if who != num and num else ""
+                self.active_call_lbl.set_label(f"{who}{extra} · {c.get('state', '')}")
+                self.answer_call_btn.set_visible(c.get("state") in ("incoming", "waiting"))
+                self.active_call_box.set_visible(True)
+            else:
+                self.active_call_box.set_visible(False)
+
+        threads = threads_res.get("threads", []) if threads_res.get("type") == "sms_threads" else []
+        self.synced_threads = threads
+        th_fp = [(t.get("thread_id"), t.get("date_ms"), t.get("unread_count"), t.get("snippet")) for t in threads[:40]]
+        if th_fp != self._threads_fingerprint:
+            self._threads_fingerprint = th_fp
+            self._clear_box(self.sms_threads_box)
+            if not threads:
+                empty = Gtk.Label(label="No SMS threads yet.\nEnable SMS & grant phone permissions.", xalign=0)
+                empty.add_css_class("pb-muted")
+                empty.set_margin_top(16)
+                empty.set_margin_start(14)
+                empty.set_margin_end(14)
+                empty.set_wrap(True)
+                self.sms_threads_box.append(empty)
+            else:
+                for idx, t in enumerate(threads[:40]):
+                    btn = Gtk.Button()
+                    btn.add_css_class("pb-nav-btn")
+                    if t.get("thread_id") == self.selected_sms_thread_id:
+                        btn.add_css_class("pb-nav-active")
+                    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                    title_txt = t.get("contact_name") or t.get("address") or "Unknown"
+                    lbl = Gtk.Label(label=title_txt, xalign=0)
+                    lbl.add_css_class("pb-title-sm")
+                    lbl.set_hexpand(True)
+                    lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                    top.append(lbl)
+                    unread = int(t.get("unread_count") or 0)
+                    if unread > 0:
+                        badge = Gtk.Label(label=str(unread))
+                        badge.add_css_class("pb-pill-ok")
+                        top.append(badge)
+                    snip = Gtk.Label(label=t.get("snippet") or "", xalign=0)
+                    snip.add_css_class("pb-muted")
+                    snip.set_ellipsize(Pango.EllipsizeMode.END)
+                    col.append(top)
+                    col.append(snip)
+                    btn.set_child(col)
+                    if idx > 0:
+                        btn.set_margin_top(2)
+                    btn.connect("clicked", lambda _b, item=t: self._on_select_sms_thread(item))
+                    self.sms_threads_box.append(btn)
+
+        if msgs_res.get("type") == "sms_messages" and msgs_res.get("thread_id") == self.selected_sms_thread_id:
+            msgs = msgs_res.get("messages", [])
+            msg_fp = (self.selected_sms_thread_id, tuple((m.get("id"), m.get("date_ms"), m.get("outgoing")) for m in msgs))
+            if msg_fp != self._msgs_fingerprint:
+                self._msgs_fingerprint = msg_fp
+                self._clear_box(self.sms_messages_box)
+                if not msgs:
+                    empty = Gtk.Label(label="No messages in this thread.", xalign=0)
+                    empty.add_css_class("pb-muted")
+                    self.sms_messages_box.append(empty)
+                else:
+                    for m in msgs:
+                        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                        outgoing = bool(m.get("outgoing"))
+                        wrap.set_halign(Gtk.Align.END if outgoing else Gtk.Align.START)
+                        who = Gtk.Label(label="You" if outgoing else (self.selected_sms_address or "Them"), xalign=0)
+                        who.add_css_class("pb-micro-label")
+                        txt_lbl = Gtk.Label(label=m.get("body") or "", xalign=0)
+                        txt_lbl.set_wrap(True)
+                        txt_lbl.set_max_width_chars(52)
+                        txt_lbl.add_css_class("pb-title-sm" if outgoing else "pb-muted")
+                        wrap.append(who)
+                        wrap.append(txt_lbl)
+                        self.sms_messages_box.append(wrap)
+
+    def _render_contact_suggestions(self) -> None:
+        if not hasattr(self, "contact_suggestions_box"):
+            return
+        focus_widget = self.get_focus()
+        q = self.dial_entry.get_text().strip().lower()
+        self._clear_box(self.contact_suggestions_box)
+        if not q or not self.synced_contacts:
+            return
+        matches = [
+            c for c in self.synced_contacts
+            if q in c.get("display_name", "").lower() or q in c.get("phone_number", "").lower()
+        ][:4]
+        for c in matches:
+            btn = Gtk.Button(label=f"{c['display_name']} ({c['phone_number']})")
+            btn.add_css_class("pb-btn")
+            btn.connect(
+                "clicked",
+                lambda _b, num=c["phone_number"]: self.dial_entry.set_text(num),
+            )
+            self.contact_suggestions_box.append(btn)
+        if focus_widget is self.dial_entry:
+            self.dial_entry.grab_focus()
+
+    def _on_enable_calls_sms(self, _btn: Gtk.Button) -> None:
+        dev = self._active_device()
+        if not dev:
+            return
+        ep = dev["endpoint_id"]
+        self._run_ipc(
+            {"cmd": "set_capability", "endpoint_id": ep, "capability": "calls", "enabled": True},
+            lambda _r: self._run_ipc(
+                {"cmd": "set_capability", "endpoint_id": ep, "capability": "sms", "enabled": True},
+                lambda _r2: self._show_toast("Enabled Calls & SMS") or self.refresh_all(),
+            ),
+        )
+
+    def _on_refresh_calls_sms(self, _btn: Gtk.Button) -> None:
+        self._run_ipc(
+            {"cmd": "sync_contacts", "endpoint_id": self.selected_ep},
+            lambda _r: None,
+        )
+        self._run_ipc(
+            {"cmd": "list_sms_threads", "endpoint_id": self.selected_ep, "refresh": True},
+            lambda _r: self._show_toast("Refreshed Calls & SMS") or self.refresh_all(),
+        )
+
+    def _on_set_audio_target(self, target: str) -> None:
+        self._run_ipc(
+            {"cmd": "set_call_audio_target", "endpoint_id": self.selected_ep, "target": target},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
+        )
+
+    def _on_dial_clicked(self, _w: Any) -> None:
+        raw = self.dial_entry.get_text().strip()
+        if not raw:
+            return
+        # Allow typing a contact name cleanly if it matches a synced contact.
+        for c in self.synced_contacts:
+            if c.get("display_name", "").lower() == raw.lower():
+                raw = c["phone_number"]
+                break
+        self._run_ipc(
+            {"cmd": "dial_call", "endpoint_id": self.selected_ep, "number": raw},
+            lambda r: self._show_toast(r.get("message", "Dialing")) or self.refresh_all(),
+        )
+
+    def _on_answer_call(self, _btn: Gtk.Button) -> None:
+        self._run_ipc(
+            {"cmd": "answer_call", "endpoint_id": self.selected_ep, "call_path": None},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
+        )
+
+    def _on_hangup_call(self, _btn: Gtk.Button) -> None:
+        self._run_ipc(
+            {"cmd": "hangup_call", "endpoint_id": self.selected_ep, "call_path": None},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
+        )
+
+    def _on_send_dtmf(self, _w: Any) -> None:
+        tones = self.dtmf_entry.get_text().strip()
+        if not tones:
+            return
+        self.dtmf_entry.set_text("")
+        self._run_ipc(
+            {"cmd": "send_dtmf", "endpoint_id": self.selected_ep, "tones": tones},
+            lambda r: self._show_toast(r.get("message", "")),
+        )
+
+    def _on_select_sms_thread(self, thread_item: dict[str, Any]) -> None:
+        tid = int(thread_item["thread_id"])
+        self.selected_sms_thread_id = tid
+        self.selected_sms_address = thread_item.get("address") or ""
+        name = thread_item.get("contact_name") or self.selected_sms_address
+        self.sms_recipient_entry.set_text(f"{name} ({self.selected_sms_address})" if name != self.selected_sms_address else self.selected_sms_address)
+        self._threads_fingerprint = None
+        self._msgs_fingerprint = None
+        self._run_ipc(
+            {"cmd": "list_sms_messages", "endpoint_id": self.selected_ep, "thread_id": tid, "refresh": True},
+            lambda _r: self.refresh_all(),
+        )
+
+    def _on_new_sms_clicked(self, _btn: Gtk.Button) -> None:
+        self.selected_sms_thread_id = None
+        self.selected_sms_address = ""
+        self._threads_fingerprint = None
+        self._msgs_fingerprint = None
+        self._clear_box(self.sms_messages_box)
+        self.sms_recipient_entry.set_text("")
+        self.sms_recipient_entry.grab_focus()
+
+    def _on_send_sms_clicked(self, _w: Any) -> None:
+        recipient = self.selected_sms_address or self.sms_recipient_entry.get_text().strip()
+        # Allow selecting by "Name (number)" in recipient box.
+        if "(" in recipient and recipient.endswith(")"):
+            recipient = recipient.rsplit("(", 1)[-1].rstrip(")").strip()
+        body = self.sms_compose_entry.get_text().strip()
+        if not recipient or not body:
+            self._show_toast("Enter recipient number and SMS message")
+            return
+        self.sms_compose_entry.set_text("")
+        self._run_ipc(
+            {"cmd": "send_sms", "endpoint_id": self.selected_ep, "address": recipient, "body": body},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
         )
 
     def _update_devices_page(self, dev: dict[str, Any] | None) -> None:

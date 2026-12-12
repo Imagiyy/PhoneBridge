@@ -15,17 +15,22 @@ use std::{
 use anyhow::{Context, Result};
 use iroh::EndpointId;
 use phonebridge_core::{
-    DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind, PROTOCOL_VERSION,
-    PairingSession,
+    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind,
+    PROTOCOL_VERSION, PairingSession,
     clipboard::ClipboardGuard,
-    ipc::{ActivityEntry, DeviceStatus, IpcRequest, IpcResponse, MediaSummary, PeerBattery},
+    ipc::{
+        ActivityEntry, CallAudioTargetChoice, ContactInfo, DeviceStatus, DoctorCheck, IpcRequest,
+        IpcResponse, MediaSummary, PeerBattery, SmsMessageInfo, SmsThreadInfo, TelephonySnapshot,
+    },
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        AndroidAppListRequest, Body, FileAccept, FileDone, FindPhone, MediaCommand, MediaState,
-        NotificationDismiss, NotificationReply, Ping, Pong, RemoteCommandList,
-        RemoteCommandResult,
+        AndroidAppListRequest, Body, CallAudioRouteRequest, CallAudioTarget, ContactListRequest,
+        FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
+        NotificationReply, Ping, Pong, RemoteCommandList, RemoteCommandResult, SmsMessagesRequest,
+        SmsSendRequest, SmsThreadsRequest,
     },
+    sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
         stream_file_chunks,
@@ -43,11 +48,13 @@ use zbus::Connection as DbusConnection;
 use crate::{
     clipboard_wayland::{LocalClipboardClip, WaylandClipboardHandle, spawn_wayland_clipboard},
     commands::CommandRegistry,
+    doctor::run_doctor,
     input_wayland::{VirtualInputHandle, spawn_virtual_input},
     mirror::{MirrorManager, discover_v4l2_sinks, v4l2_setup_help_message},
     mpris,
     notifications::{DesktopNotifEvent, NotificationBridge},
     store::DeviceStore,
+    telephony::{TelephonyEvent, TelephonyManager, resolve_contact_name},
 };
 
 struct LivePeer {
@@ -69,6 +76,14 @@ pub struct DaemonState {
     virtual_input: Option<VirtualInputHandle>,
     commands: Arc<CommandRegistry>,
     mirror: Arc<MirrorManager>,
+    telephony: Option<Arc<TelephonyManager>>,
+    contacts: RwLock<Vec<ContactInfo>>,
+    contacts_staging: Mutex<HashMap<String, Vec<ContactInfo>>>,
+    sms_threads: RwLock<Vec<SmsThreadInfo>>,
+    sms_messages: RwLock<HashMap<i64, Vec<SmsMessageInfo>>>,
+    pending_sms_threads: Mutex<Vec<oneshot::Sender<Vec<SmsThreadInfo>>>>,
+    pending_sms_messages: Mutex<HashMap<i64, Vec<oneshot::Sender<Vec<SmsMessageInfo>>>>>,
+    pending_sms_send: Mutex<HashMap<String, oneshot::Sender<Result<(), String>>>>,
     pairing_session: Mutex<Option<PairingSession>>,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
@@ -98,6 +113,7 @@ impl DaemonState {
         Arc<Self>,
         Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
         Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<TelephonyEvent>>,
     )> {
         let node = Arc::new(
             IrohNode::bind(identity.clone(), device_name.clone(), DeviceKind::Linux).await?,
@@ -120,6 +136,13 @@ impl DaemonState {
         let virtual_input = spawn_virtual_input();
         let commands = Arc::new(CommandRegistry::load_default_location());
         let mirror = Arc::new(MirrorManager::new(&state_dir));
+        let (telephony, tel_rx) = match TelephonyManager::connect(notifications.clone()).await {
+            Ok((tm, rx)) => (Some(tm), Some(rx)),
+            Err(err) => {
+                warn!("PipeWire Telephony watcher unavailable: {err}");
+                (None, None)
+            }
+        };
         let origin_id = format!("linux-{}", now_unix_ms());
 
         let state = Arc::new(Self {
@@ -135,6 +158,14 @@ impl DaemonState {
             virtual_input,
             commands,
             mirror,
+            telephony,
+            contacts: RwLock::new(Vec::new()),
+            contacts_staging: Mutex::new(HashMap::new()),
+            sms_threads: RwLock::new(Vec::new()),
+            sms_messages: RwLock::new(HashMap::new()),
+            pending_sms_threads: Mutex::new(Vec::new()),
+            pending_sms_messages: Mutex::new(HashMap::new()),
+            pending_sms_send: Mutex::new(HashMap::new()),
             pairing_session: Mutex::new(None),
             peers: RwLock::new(HashMap::new()),
             pending_pings: Mutex::new(HashMap::new()),
@@ -152,7 +183,81 @@ impl DaemonState {
             next_link_gen: AtomicU64::new(1),
         });
 
-        Ok((state, notif_rx, clip_rx))
+        Ok((state, notif_rx, clip_rx, tel_rx))
+    }
+
+    pub async fn telephony_snapshot(&self) -> TelephonySnapshot {
+        match self.telephony {
+            Some(ref tel) => tel.snapshot().await,
+            None => TelephonySnapshot {
+                gateway_path: None,
+                bluetooth_address: None,
+                sco_state: None,
+                reject_sco: None,
+                audio_target: CallAudioTargetChoice::Laptop,
+                calls: Vec::new(),
+                last_error: Some("PipeWire Telephony bridge inactive".into()),
+            },
+        }
+    }
+
+    pub async fn doctor_peer_check(&self) -> DoctorCheck {
+        let ep = self.node.endpoint_id().fmt_short();
+        let devs = self.store.list().unwrap_or_default();
+        let active: Vec<_> = devs.into_iter().filter(|d| !d.revoked).collect();
+        let mut connected = 0usize;
+        let live_guard = self.peers.read().await;
+        for d in &active {
+            if let Ok(id) = d.parsed_endpoint_id() {
+                if live_guard.get(&id).is_some_and(|p| p.link.is_alive()) {
+                    connected += 1;
+                }
+            }
+        }
+        DoctorCheck {
+            name: "daemon_iroh_peers".into(),
+            ok: connected > 0,
+            status: if connected > 0 {
+                "ok".into()
+            } else if !active.is_empty() {
+                "warn".into()
+            } else {
+                "fail".into()
+            },
+            detail: format!(
+                "endpoint={}, paired={}, connected={}",
+                ep,
+                active.len(),
+                connected
+            ),
+            hint: if active.is_empty() {
+                Some("Pair your phone with `phonectl pair` or PhoneBridge Desktop.".into())
+            } else if connected == 0 {
+                Some("Open PhoneBridge on your phone and confirm Wi-Fi/internet is enabled.".into())
+            } else {
+                None
+            },
+        }
+    }
+
+    pub fn doctor_wayland_check(&self) -> DoctorCheck {
+        let clip = self.clipboard_handle.is_some();
+        let input = self.virtual_input.is_some();
+        DoctorCheck {
+            name: "wayland_clipboard_input".into(),
+            ok: clip && input,
+            status: if clip && input { "ok".into() } else { "warn".into() },
+            detail: format!(
+                "clipboard_watcher={}, virtual_input={}",
+                if clip { "active" } else { "inactive" },
+                if input { "active" } else { "inactive" }
+            ),
+            hint: if !clip || !input {
+                Some("Ensure phoned runs in your Hyprland graphical user session (WAYLAND_DISPLAY set).".into())
+            } else {
+                None
+            },
+        }
     }
 
     pub fn endpoint_id(&self) -> EndpointId {
@@ -180,6 +285,7 @@ impl DaemonState {
         sock_path: &Path,
         notif_rx: Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
         clip_rx: Option<tokio::sync::mpsc::UnboundedReceiver<LocalClipboardClip>>,
+        tel_rx: Option<tokio::sync::mpsc::UnboundedReceiver<TelephonyEvent>>,
     ) -> Result<()> {
         if let Some(parent) = sock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -211,6 +317,11 @@ impl DaemonState {
         if let Some(rx) = clip_rx {
             let clip_state = self.clone();
             tokio::spawn(async move { clip_state.clipboard_event_loop(rx).await });
+        }
+
+        if let Some(rx) = tel_rx {
+            let tel_state = self.clone();
+            tokio::spawn(async move { tel_state.telephony_event_loop(rx).await });
         }
 
         loop {
@@ -260,6 +371,65 @@ impl DaemonState {
                             id,
                             reply_to: 0,
                             body: Some(Body::NotificationDismiss(NotificationDismiss { notif_id })),
+                        };
+                        let _ = self.send_to_live_peer(&peer_id, &env).await;
+                    }
+                }
+                DesktopNotifEvent::CallAction { call_path, action } => {
+                    if let Some(ref tel) = self.telephony {
+                        let res = if action == "answer" {
+                            tel.answer(Some(&call_path)).await
+                        } else {
+                            tel.hangup(Some(&call_path)).await
+                        };
+                        if let Err(err) = res {
+                            warn!(%action, "call notification action failed: {err}");
+                        } else {
+                            self.record_activity(
+                                "call",
+                                if action == "answer" {
+                                    "Answered incoming call".into()
+                                } else {
+                                    "Rejected incoming call".into()
+                                },
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn telephony_event_loop(
+        self: Arc<Self>,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<TelephonyEvent>,
+    ) {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                TelephonyEvent::CallStartedPausePhoneMedia => {
+                    let media_map = self.phone_media.read().await.clone();
+                    for (peer_id, media) in media_map {
+                        if !media.playing {
+                            continue;
+                        }
+                        let allowed = self
+                            .store
+                            .get(&peer_id.to_string())
+                            .ok()
+                            .flatten()
+                            .is_some_and(|d| !d.revoked && d.capabilities.media_control);
+                        if !allowed {
+                            continue;
+                        }
+                        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                        let env = Envelope {
+                            version: PROTOCOL_VERSION,
+                            id,
+                            reply_to: 0,
+                            body: Some(Body::MediaCommand(MediaCommand {
+                                action: "pause".into(),
+                            })),
                         };
                         let _ = self.send_to_live_peer(&peer_id, &env).await;
                     }
@@ -417,6 +587,12 @@ impl DaemonState {
             if dev.as_ref().is_some_and(|d| d.capabilities.screen_mirror) {
                 cmd_state.request_android_apps(&peer_id).await;
             }
+            if dev.as_ref().is_some_and(|d| d.capabilities.calls || d.capabilities.sms) {
+                cmd_state.request_contacts(&peer_id).await;
+            }
+            if dev.as_ref().is_some_and(|d| d.capabilities.sms) {
+                cmd_state.request_sms_threads(&peer_id, 40).await;
+            }
         });
         tokio::spawn(async move {
             state.reader_loop(peer_id, generation, link).await;
@@ -443,6 +619,42 @@ impl DaemonState {
             id,
             reply_to: 0,
             body: Some(Body::AndroidAppListRequest(AndroidAppListRequest {})),
+        };
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn request_contacts(&self, peer_id: &EndpointId) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::ContactListRequest(ContactListRequest {})),
+        };
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn request_sms_threads(&self, peer_id: &EndpointId, limit: u32) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::SmsThreadsRequest(SmsThreadsRequest { limit })),
+        };
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn request_sms_messages(&self, peer_id: &EndpointId, thread_id: i64, limit: u32) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::SmsMessagesRequest(SmsMessagesRequest {
+                thread_id,
+                limit,
+            })),
         };
         let _ = self.send_to_live_peer(peer_id, &env).await;
     }
@@ -789,6 +1001,101 @@ impl DaemonState {
                     }
                     Ok(None) => {}
                     Err(err) => warn!("failed saving Android app catalog: {err}"),
+                }
+            }
+            Some(Body::ContactList(list)) if dev.capabilities.calls || dev.capabilities.sms => {
+                let mut entries: Vec<ContactInfo> = Vec::with_capacity(list.contacts.len());
+                for c in list.contacts {
+                    if let Ok(clean_num) = sanitize_dial_number(&c.phone_number) {
+                        let name = sanitize_desktop_text(&c.display_name, &clean_num);
+                        entries.push(ContactInfo {
+                            display_name: name,
+                            phone_number: clean_num,
+                        });
+                    }
+                }
+                let finished = {
+                    let mut st = self.contacts_staging.lock().await;
+                    let buf = st.entry(peer_str.clone()).or_default();
+                    if list.clear_existing {
+                        buf.clear();
+                    }
+                    buf.extend(entries);
+                    if list.has_more {
+                        None
+                    } else {
+                        let mut done = std::mem::take(buf);
+                        done.sort_by(|a, b| {
+                            a.display_name
+                                .to_lowercase()
+                                .cmp(&b.display_name.to_lowercase())
+                        });
+                        Some(done)
+                    }
+                };
+                if let Some(done) = finished {
+                    let count = done.len();
+                    *self.contacts.write().await = done.clone();
+                    if let Some(ref tel) = self.telephony {
+                        tel.set_contacts(done).await;
+                    }
+                    info!(count, "updated phone contacts cache");
+                }
+            }
+            Some(Body::SmsThreadsResponse(resp)) if dev.capabilities.sms => {
+                let contacts = self.contacts.read().await;
+                let threads: Vec<SmsThreadInfo> = resp
+                    .threads
+                    .into_iter()
+                    .map(|t| {
+                        let resolved = if t.contact_name.trim().is_empty() {
+                            resolve_contact_name(&contacts, &t.address).unwrap_or_default()
+                        } else {
+                            t.contact_name
+                        };
+                        SmsThreadInfo {
+                            endpoint_id: peer_str.clone(),
+                            thread_id: t.thread_id,
+                            address: t.address,
+                            contact_name: resolved,
+                            snippet: t.snippet,
+                            date_ms: t.date_ms,
+                            unread_count: t.unread_count,
+                        }
+                    })
+                    .collect();
+                drop(contacts);
+                *self.sms_threads.write().await = threads.clone();
+                let mut waiters = self.pending_sms_threads.lock().await;
+                for tx in waiters.drain(..) {
+                    let _ = tx.send(threads.clone());
+                }
+            }
+            Some(Body::SmsMessagesResponse(resp)) if dev.capabilities.sms => {
+                let tid = resp.thread_id;
+                let msgs: Vec<SmsMessageInfo> = resp
+                    .messages
+                    .into_iter()
+                    .map(|m| SmsMessageInfo {
+                        id: m.id,
+                        thread_id: m.thread_id,
+                        address: m.address,
+                        body: m.body,
+                        date_ms: m.date_ms,
+                        outgoing: m.outgoing,
+                        read: m.read,
+                    })
+                    .collect();
+                self.sms_messages.write().await.insert(tid, msgs.clone());
+                if let Some(waiters) = self.pending_sms_messages.lock().await.remove(&tid) {
+                    for tx in waiters {
+                        let _ = tx.send(msgs.clone());
+                    }
+                }
+            }
+            Some(Body::SmsSendResult(res)) if dev.capabilities.sms => {
+                if let Some(tx) = self.pending_sms_send.lock().await.remove(&res.request_id) {
+                    let _ = tx.send(if res.ok { Ok(()) } else { Err(res.message) });
                 }
             }
             _ => {}
@@ -1254,6 +1561,11 @@ impl DaemonState {
                                 state.push_command_list(&parsed).await;
                             } else if capability == "screen_mirror" {
                                 state.request_android_apps(&parsed).await;
+                            } else if capability == "calls" || capability == "sms" {
+                                state.request_contacts(&parsed).await;
+                                if capability == "sms" {
+                                    state.request_sms_threads(&parsed, 40).await;
+                                }
                             }
                         }
                     }
@@ -1518,7 +1830,12 @@ impl DaemonState {
                 apps: state.mirror.list_apps(endpoint_id.as_deref()).await,
             },
             IpcRequest::SyncApps { endpoint_id } => {
-                let target_id = match ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                let target_id = match ensure_peer_capability(
+                    &state.store,
+                    endpoint_id,
+                    "screen_mirror",
+                    |c| c.screen_mirror,
+                ) {
                     Ok(id) => id,
                     Err(e) => return IpcResponse::Error { message: e.to_string() },
                 };
@@ -1536,7 +1853,9 @@ impl DaemonState {
                 endpoint_id,
                 package_name,
             } => {
-                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "screen_mirror", |c| c.screen_mirror)
+                {
                     return IpcResponse::Error { message: e.to_string() };
                 }
                 match state.mirror.launch_app(&package_name).await {
@@ -1562,7 +1881,9 @@ impl DaemonState {
                 endpoint_id,
                 keep_awake,
             } => {
-                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "screen_mirror", |c| c.screen_mirror)
+                {
                     return IpcResponse::Error { message: e.to_string() };
                 }
                 match state.mirror.start_mirror(keep_awake.unwrap_or(true)).await {
@@ -1586,7 +1907,9 @@ impl DaemonState {
                 camera_size,
                 preview_window,
             } => {
-                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "screen_mirror", |c| c.screen_mirror)
+                {
                     return IpcResponse::Error { message: e.to_string() };
                 }
                 match state
@@ -1630,15 +1953,245 @@ impl DaemonState {
                     help,
                 }
             }
+            IpcRequest::TelephonyStatus => IpcResponse::TelephonyStatus {
+                snapshot: state.telephony_snapshot().await,
+            },
+            IpcRequest::DialCall { endpoint_id, number } => {
+                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                let Some(ref tel) = state.telephony else {
+                    return IpcResponse::Error {
+                        message: "PipeWire Telephony manager unavailable".into(),
+                    };
+                };
+                match tel.dial(&number).await {
+                    Ok(gw) => {
+                        state.record_activity("call", "Placed outgoing call".into()).await;
+                        IpcResponse::Ok {
+                            message: format!("dialing via {gw}"),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::AnswerCall { endpoint_id, call_path } => {
+                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                let Some(ref tel) = state.telephony else {
+                    return IpcResponse::Error {
+                        message: "PipeWire Telephony manager unavailable".into(),
+                    };
+                };
+                match tel.answer(call_path.as_deref()).await {
+                    Ok(cp) => {
+                        state.record_activity("call", "Answered call".into()).await;
+                        IpcResponse::Ok {
+                            message: format!("answered {cp}"),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::HangupCall { endpoint_id, call_path } => {
+                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                let Some(ref tel) = state.telephony else {
+                    return IpcResponse::Error {
+                        message: "PipeWire Telephony manager unavailable".into(),
+                    };
+                };
+                match tel.hangup(call_path.as_deref()).await {
+                    Ok(cp) => {
+                        state.record_activity("call", "Ended call".into()).await;
+                        IpcResponse::Ok {
+                            message: format!("hung up {cp}"),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::SendDtmf { endpoint_id, tones } => {
+                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                let Some(ref tel) = state.telephony else {
+                    return IpcResponse::Error {
+                        message: "PipeWire Telephony manager unavailable".into(),
+                    };
+                };
+                match tel.send_dtmf(&tones).await {
+                    Ok(()) => IpcResponse::Ok {
+                        message: "DTMF tones sent".into(),
+                    },
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::SetCallAudioTarget { endpoint_id, target } => {
+                let target_id = match ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                if let Some(ref tel) = state.telephony {
+                    if let Err(e) = tel.set_audio_target(target).await {
+                        return IpcResponse::Error { message: e.to_string() };
+                    }
+                }
+                if state.has_live_link(&target_id).await {
+                    let wire_target = match target {
+                        CallAudioTargetChoice::Laptop => CallAudioTarget::Laptop,
+                        CallAudioTargetChoice::Phone => CallAudioTarget::Phone,
+                    };
+                    let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    let env = Envelope {
+                        version: PROTOCOL_VERSION,
+                        id,
+                        reply_to: 0,
+                        body: Some(Body::CallAudioRouteRequest(CallAudioRouteRequest {
+                            target: wire_target as i32,
+                        })),
+                    };
+                    let _ = state.send_to_live_peer(&target_id, &env).await;
+                }
+                IpcResponse::Ok {
+                    message: format!("call audio target set to {target:?}"),
+                }
+            }
+            IpcRequest::ListContacts { .. } => IpcResponse::Contacts {
+                contacts: state.contacts.read().await.clone(),
+            },
+            IpcRequest::SyncContacts { endpoint_id } => {
+                let target_id = match ensure_peer_capability(
+                    &state.store,
+                    endpoint_id,
+                    "calls",
+                    |c| c.calls || c.sms,
+                ) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                if !state.has_live_link(&target_id).await {
+                    return IpcResponse::Error {
+                        message: "peer is offline".into(),
+                    };
+                }
+                state.request_contacts(&target_id).await;
+                IpcResponse::Ok {
+                    message: "requested contact sync".into(),
+                }
+            }
+            IpcRequest::ListSmsThreads { endpoint_id, refresh } => {
+                let cached_empty = state.sms_threads.read().await.is_empty();
+                let want_refresh = refresh.unwrap_or(cached_empty);
+                if want_refresh {
+                    if let Ok(target_id) = ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
+                        if state.has_live_link(&target_id).await {
+                            let (tx, rx) = oneshot::channel();
+                            state.pending_sms_threads.lock().await.push(tx);
+                            state.request_sms_threads(&target_id, 40).await;
+                            if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
+                                return IpcResponse::SmsThreads { threads: fresh };
+                            }
+                        }
+                    }
+                }
+                IpcResponse::SmsThreads {
+                    threads: state.sms_threads.read().await.clone(),
+                }
+            }
+            IpcRequest::ListSmsMessages { endpoint_id, thread_id, refresh } => {
+                let has_cached = state.sms_messages.read().await.contains_key(&thread_id);
+                let want_refresh = refresh.unwrap_or(!has_cached);
+                if want_refresh {
+                    if let Ok(target_id) = ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
+                        if state.has_live_link(&target_id).await {
+                            let (tx, rx) = oneshot::channel();
+                            state.pending_sms_messages.lock().await.entry(thread_id).or_default().push(tx);
+                            state.request_sms_messages(&target_id, thread_id, 50).await;
+                            if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
+                                return IpcResponse::SmsMessages {
+                                    thread_id,
+                                    messages: fresh,
+                                };
+                            }
+                        }
+                    }
+                }
+                let messages = state
+                    .sms_messages
+                    .read()
+                    .await
+                    .get(&thread_id)
+                    .cloned()
+                    .unwrap_or_default();
+                IpcResponse::SmsMessages { thread_id, messages }
+            }
+            IpcRequest::SendSms { endpoint_id, address, body } => {
+                let clean_addr = match sanitize_dial_number(&address) {
+                    Ok(a) => a,
+                    Err(e) => return IpcResponse::Error { message: e.into() },
+                };
+                if body.trim().is_empty() || body.len() > 2000 {
+                    return IpcResponse::Error {
+                        message: "SMS body must be 1..=2000 bytes".into(),
+                    };
+                }
+                let target_id = match ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                let request_id = format!("sms-{}", now_unix_ms());
+                let (tx, rx) = oneshot::channel();
+                state.pending_sms_send.lock().await.insert(request_id.clone(), tx);
+                let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                let env = Envelope {
+                    version: PROTOCOL_VERSION,
+                    id,
+                    reply_to: 0,
+                    body: Some(Body::SmsSendRequest(SmsSendRequest {
+                        request_id: request_id.clone(),
+                        address: clean_addr,
+                        body,
+                    })),
+                };
+                if let Err(e) = state.send_to_live_peer(&target_id, &env).await {
+                    state.pending_sms_send.lock().await.remove(&request_id);
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                match tokio::time::timeout(Duration::from_secs(8), rx).await {
+                    Ok(Ok(Ok(()))) => {
+                        state.record_activity("sms", "Sent SMS".into()).await;
+                        state.request_sms_threads(&target_id, 40).await;
+                        IpcResponse::Ok {
+                            message: "SMS sent".into(),
+                        }
+                    }
+                    Ok(Ok(Err(msg))) => IpcResponse::Error { message: msg },
+                    _ => IpcResponse::Error {
+                        message: "timed out waiting for SMS delivery status".into(),
+                    },
+                }
+            }
+            IpcRequest::Doctor => {
+                let (checks, summary) = run_doctor(state).await;
+                IpcResponse::Doctor { checks, summary }
+            }
         }
     }
 }
 
-fn ensure_screen_mirror_enabled(store: &DeviceStore, explicit: Option<String>) -> Result<EndpointId> {
+fn ensure_peer_capability(
+    store: &DeviceStore,
+    explicit: Option<String>,
+    cap_name: &str,
+    check: impl FnOnce(&Capabilities) -> bool,
+) -> Result<EndpointId> {
     let target_id = resolve_target_peer(store, explicit)?;
     let dev = store.get(&target_id.to_string())?;
-    if dev.is_none_or(|d| !d.capabilities.screen_mirror) {
-        anyhow::bail!("screen_mirror capability is disabled (enable 'Screen mirror' for this phone in Devices)");
+    if dev.is_none_or(|d| !check(&d.capabilities)) {
+        anyhow::bail!("{cap_name} capability is disabled (enable it for this phone in Devices)");
     }
     Ok(target_id)
 }

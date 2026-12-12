@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use phonebridge_core::ipc::{IpcRequest, IpcResponse};
+use phonebridge_core::ipc::{CallAudioTargetChoice, IpcRequest, IpcResponse};
 use qrcode::{QrCode, render::unicode};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -110,6 +110,54 @@ enum Commands {
     Sessions,
     /// Stop one or all supervised scrcpy sessions
     StopMirror { session_id: Option<String> },
+    /// Show Bluetooth HFP telephony and active call status
+    Calls,
+    /// Dial a phone number over Bluetooth HFP
+    Dial {
+        number: String,
+        endpoint_id: Option<String>,
+    },
+    /// Answer an incoming call over Bluetooth HFP
+    Answer {
+        call_path: Option<String>,
+        endpoint_id: Option<String>,
+    },
+    /// Hang up an active/ringing call (or all calls)
+    Hangup {
+        call_path: Option<String>,
+        endpoint_id: Option<String>,
+    },
+    /// Send DTMF tones during an active call
+    Dtmf {
+        tones: String,
+        endpoint_id: Option<String>,
+    },
+    /// Switch call audio between laptop (PipeWire HFP) and phone
+    CallAudio {
+        #[arg(value_parser = ["laptop", "phone"])]
+        target: String,
+        endpoint_id: Option<String>,
+    },
+    /// List or sync phone contacts used for caller ID & SMS
+    Contacts {
+        #[arg(long)]
+        sync: bool,
+        endpoint_id: Option<String>,
+    },
+    /// View SMS threads/messages or send a standard SMS (RCS uses notification inline-reply)
+    Sms {
+        #[arg(long)]
+        thread: Option<i64>,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        send_to: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
+        endpoint_id: Option<String>,
+    },
+    /// Run system health diagnostics across PipeWire, BlueZ, Wayland, Notifications, and scrcpy
+    Doctor,
 }
 
 fn default_socket_path() -> PathBuf {
@@ -291,6 +339,73 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                 println!("\n{h}");
             }
         }
+        IpcResponse::TelephonyStatus { snapshot } => {
+            println!(
+                "gateway:  {}",
+                snapshot.gateway_path.as_deref().unwrap_or("none")
+            );
+            println!(
+                "sco:      {} (target={:?}, reject_sco={:?})",
+                snapshot.sco_state.as_deref().unwrap_or("n/a"),
+                snapshot.audio_target,
+                snapshot.reject_sco
+            );
+            if snapshot.calls.is_empty() {
+                println!("calls:    none");
+            } else {
+                for c in snapshot.calls {
+                    let who = c.contact_name.unwrap_or_else(|| c.phone_number.clone());
+                    println!("call:     {} [{}] ({}) {}", who, c.state, c.phone_number, c.call_path);
+                }
+            }
+        }
+        IpcResponse::Contacts { contacts } => {
+            if contacts.is_empty() {
+                println!("No synced contacts yet (enable calls/sms and run `phonectl contacts --sync`).");
+            } else {
+                for c in contacts {
+                    println!("{}  <{}>", c.display_name, c.phone_number);
+                }
+            }
+        }
+        IpcResponse::SmsThreads { threads } => {
+            if threads.is_empty() {
+                println!("No SMS threads cached (enable sms and run `phonectl sms --refresh`).");
+            } else {
+                for t in threads {
+                    let name = if t.contact_name.is_empty() {
+                        t.address.as_str()
+                    } else {
+                        t.contact_name.as_str()
+                    };
+                    println!(
+                        "#{:<5}  {:<22}  (unread={})  {}",
+                        t.thread_id, name, t.unread_count, t.snippet
+                    );
+                }
+            }
+        }
+        IpcResponse::SmsMessages { thread_id, messages } => {
+            println!("Thread #{thread_id} ({} message(s)):", messages.len());
+            for m in messages {
+                let dir = if m.outgoing { "You" } else { m.address.as_str() };
+                println!("  [{dir}] {}", m.body);
+            }
+        }
+        IpcResponse::Doctor { checks, summary } => {
+            println!("PhoneBridge Doctor — {summary}\n");
+            for c in checks {
+                let icon = match c.status.as_str() {
+                    "ok" => "OK  ",
+                    "warn" => "WARN",
+                    _ => "FAIL",
+                };
+                println!("[{icon}] {:<24}  {}", c.name, c.detail);
+                if let Some(h) = c.hint {
+                    println!("       hint: {h}");
+                }
+            }
+        }
         IpcResponse::Error { message } => bail!("{message}"),
     }
     Ok(())
@@ -390,6 +505,78 @@ async fn main() -> Result<()> {
         }
         Commands::Sessions => IpcRequest::ListScrcpySessions,
         Commands::StopMirror { session_id } => IpcRequest::StopScrcpy { session_id },
+        Commands::Calls => IpcRequest::TelephonyStatus,
+        Commands::Dial {
+            number,
+            endpoint_id,
+        } => IpcRequest::DialCall {
+            endpoint_id,
+            number,
+        },
+        Commands::Answer {
+            call_path,
+            endpoint_id,
+        } => IpcRequest::AnswerCall {
+            endpoint_id,
+            call_path,
+        },
+        Commands::Hangup {
+            call_path,
+            endpoint_id,
+        } => IpcRequest::HangupCall {
+            endpoint_id,
+            call_path,
+        },
+        Commands::Dtmf { tones, endpoint_id } => IpcRequest::SendDtmf { endpoint_id, tones },
+        Commands::CallAudio {
+            target,
+            endpoint_id,
+        } => IpcRequest::SetCallAudioTarget {
+            endpoint_id,
+            target: if target == "phone" {
+                CallAudioTargetChoice::Phone
+            } else {
+                CallAudioTargetChoice::Laptop
+            },
+        },
+        Commands::Contacts { sync, endpoint_id } => {
+            if sync {
+                IpcRequest::SyncContacts { endpoint_id }
+            } else {
+                IpcRequest::ListContacts { endpoint_id }
+            }
+        }
+        Commands::Sms {
+            thread,
+            refresh,
+            send_to,
+            body,
+            endpoint_id,
+        } => match (send_to, body) {
+            (Some(address), Some(text)) => IpcRequest::SendSms {
+                endpoint_id,
+                address,
+                body: text,
+            },
+            (Some(_), None) | (None, Some(_)) => {
+                bail!("pass both --send-to <NUMBER> and --body <TEXT>");
+            }
+            (None, None) => {
+                if let Some(tid) = thread {
+                    IpcRequest::ListSmsMessages {
+                        endpoint_id,
+                        thread_id: tid,
+                        refresh: Some(refresh),
+                    }
+                } else {
+                    IpcRequest::ListSmsThreads {
+                        endpoint_id,
+                        refresh: Some(refresh),
+                    }
+                }
+            }
+        },
+        Commands::Doctor => IpcRequest::Doctor,
     };
 
     let resp = send_ipc(&sock, &req).await?;

@@ -26,7 +26,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Telephony
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -162,11 +164,58 @@ class PhoneBridgeService : Service() {
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.setCapability(endpointId, capability, enabled) }
                 refreshState()
-                if (res.isSuccess && capability == "screen_mirror" && enabled) {
-                    appContextRef?.let { syncAndroidApps(it) }
+                if (res.isSuccess && enabled) {
+                    appContextRef?.let { ctx ->
+                        when (capability) {
+                            "screen_mirror" -> syncAndroidApps(ctx)
+                            "calls" -> syncContacts(ctx)
+                            "sms" -> {
+                                syncContacts(ctx)
+                                syncSmsThreads(ctx, 40)
+                            }
+                        }
+                    }
                 }
                 onDone(res)
             }
+        }
+
+        fun syncContactsNow(context: Context, onDone: (Result<Int>) -> Unit = {}) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { syncContacts(context) }
+                onDone(res)
+            }
+        }
+
+        fun syncContacts(context: Context): Int {
+            val core = coreInstance ?: return 0
+            if (!_uiState.value.peers.any { !it.revoked && it.connected && (it.capabilities.calls || it.capabilities.sms) }) {
+                return 0
+            }
+            val contacts = SmsContactsHelper.readContacts(context)
+            core.sendContacts(contacts)
+            return contacts.size
+        }
+
+        fun syncSmsThreads(context: Context, limit: Int = 40): Int {
+            val core = coreInstance ?: return 0
+            if (!_uiState.value.peers.any { !it.revoked && it.connected && it.capabilities.sms }) {
+                return 0
+            }
+            val contacts = SmsContactsHelper.readContacts(context)
+            val threads = SmsContactsHelper.readSmsThreads(context, contacts, limit)
+            core.sendSmsThreads(threads)
+            return threads.size
+        }
+
+        fun syncSmsMessages(context: Context, threadId: Long, limit: Int = 50): Int {
+            val core = coreInstance ?: return 0
+            if (!_uiState.value.peers.any { !it.revoked && it.connected && it.capabilities.sms }) {
+                return 0
+            }
+            val msgs = SmsContactsHelper.readSmsMessages(context, threadId, limit)
+            core.sendSmsMessages(threadId, msgs)
+            return msgs.size
         }
 
         fun syncApps(context: Context, onDone: (Result<Int>) -> Unit) {
@@ -400,6 +449,17 @@ class PhoneBridgeService : Service() {
         }
     }
 
+    private var smsReceiverRegistered = false
+    private val smsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+            scope.launch {
+                delay(450L)
+                syncSmsThreads(applicationContext, 40)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         appContextRef = applicationContext
@@ -412,6 +472,15 @@ class PhoneBridgeService : Service() {
         }
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                smsReceiver,
+                IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            smsReceiverRegistered = true
+        }
         mainHandler.post {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.addPrimaryClipChangedListener(clipListener)
@@ -491,6 +560,12 @@ class PhoneBridgeService : Service() {
                             PhoneBridgeNotificationListener.syncNow()
                             if (st.peers.any { !it.revoked && it.connected && it.capabilities.screenMirror }) {
                                 syncAndroidApps(applicationContext)
+                            }
+                            if (st.peers.any { !it.revoked && it.connected && (it.capabilities.calls || it.capabilities.sms) }) {
+                                syncContacts(applicationContext)
+                            }
+                            if (st.peers.any { !it.revoked && it.connected && it.capabilities.sms }) {
+                                syncSmsThreads(applicationContext, 40)
                             }
                         }
                         hadConnectedPeer = hasPeer
@@ -589,6 +664,39 @@ class PhoneBridgeService : Service() {
                         }
                     }
                 }
+                is IncomingEvent.ContactsRequested -> {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { syncContacts(applicationContext) }
+                    }
+                }
+                is IncomingEvent.SmsThreadsRequested -> {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { syncSmsThreads(applicationContext, ev.limit.toInt()) }
+                    }
+                }
+                is IncomingEvent.SmsMessagesRequested -> {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { syncSmsMessages(applicationContext, ev.threadId, ev.limit.toInt()) }
+                    }
+                }
+                is IncomingEvent.SmsSendRequested -> {
+                    scope.launch(Dispatchers.IO) {
+                        val (ok, msg) = SmsContactsHelper.sendSms(
+                            applicationContext,
+                            ev.requestId,
+                            ev.address,
+                            ev.body,
+                        )
+                        runCatching { coreInstance?.sendSmsResult(ev.requestId, ok, msg) }
+                        if (ok) {
+                            delay(500L)
+                            runCatching { syncSmsThreads(applicationContext, 40) }
+                        }
+                    }
+                }
+                is IncomingEvent.CallAudioTargetChanged -> {
+                    SmsContactsHelper.applyCallAudioTarget(applicationContext, ev.target)
+                }
             }
         }
     }
@@ -638,6 +746,9 @@ class PhoneBridgeService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         unregisterReceiver(batteryReceiver)
+        if (smsReceiverRegistered) {
+            runCatching { unregisterReceiver(smsReceiver) }
+        }
         mainHandler.post {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.removePrimaryClipChangedListener(clipListener)

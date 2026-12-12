@@ -769,6 +769,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_contacts(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_linux(
@@ -786,6 +788,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_scroll(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_swipe_three(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_messages(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_result(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
     ): Int
@@ -856,6 +864,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_clipboard(`ptr`: Long,`mimeType`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`sensitive`: Byte,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_contacts(`ptr`: Long,`contacts`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_linux(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`keycode`: Int,`pressed`: Byte,uniffi_out_err: Pointer, 
@@ -873,6 +883,12 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_scroll(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`vertical`: Byte,`delta`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_swipe_three(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_messages(`ptr`: Long,`threadId`: Long,`messages`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_result(`ptr`: Long,`requestId`: RustBuffer.ByValue,`ok`: Byte,`message`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`capability`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1055,6 +1071,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard() and 0xFFFF) != 53783) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_contacts() and 0xFFFF) != 11800) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file() and 0xFFFF) != 25552) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1080,6 +1099,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_swipe_three() and 0xFFFF) != 6945) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_messages() and 0xFFFF) != 42244) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_result() and 0xFFFF) != 2446) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads() and 0xFFFF) != 2804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability() and 0xFFFF) != 25873) {
@@ -1574,6 +1602,8 @@ public interface PhoneBridgeCoreInterface {
     
     fun `sendClipboard`(`mimeType`: kotlin.String, `data`: kotlin.ByteArray, `sensitive`: kotlin.Boolean): kotlin.Boolean
     
+    fun `sendContacts`(`contacts`: List<ContactItem>)
+    
     fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String
     
     fun `sendKeyLinux`(`endpointId`: kotlin.String?, `keycode`: kotlin.UInt, `pressed`: kotlin.Boolean)
@@ -1591,6 +1621,12 @@ public interface PhoneBridgeCoreInterface {
     fun `sendPointerScroll`(`endpointId`: kotlin.String?, `vertical`: kotlin.Boolean, `delta`: kotlin.Double)
     
     fun `sendPointerSwipeThree`(`endpointId`: kotlin.String?, `dx`: kotlin.Double, `dy`: kotlin.Double)
+    
+    fun `sendSmsMessages`(`threadId`: kotlin.Long, `messages`: List<SmsMessageEntry>)
+    
+    fun `sendSmsResult`(`requestId`: kotlin.String, `ok`: kotlin.Boolean, `message`: kotlin.String)
+    
+    fun `sendSmsThreads`(`threads`: List<SmsThreadItem>)
     
     fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
     
@@ -1959,6 +1995,20 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
 
     
+    @Throws(FfiException::class)override fun `sendContacts`(`contacts`: List<ContactItem>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_contacts(
+        it,
+        
+        FfiConverterSequenceTypeContactItem.lower(`contacts`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(FfiException::class)override fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2092,6 +2142,51 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         FfiConverterOptionalString.lower(`endpointId`),
         FfiConverterDouble.lower(`dx`),
         FfiConverterDouble.lower(`dy`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `sendSmsMessages`(`threadId`: kotlin.Long, `messages`: List<SmsMessageEntry>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_messages(
+        it,
+        
+        FfiConverterLong.lower(`threadId`),
+        FfiConverterSequenceTypeSmsMessageEntry.lower(`messages`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `sendSmsResult`(`requestId`: kotlin.String, `ok`: kotlin.Boolean, `message`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_result(
+        it,
+        
+        FfiConverterString.lower(`requestId`),
+        FfiConverterBoolean.lower(`ok`),
+        FfiConverterString.lower(`message`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(FfiException::class)override fun `sendSmsThreads`(`threads`: List<SmsThreadItem>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_threads(
+        it,
+        
+        FfiConverterSequenceTypeSmsThreadItem.lower(`threads`),_status)
 }
     }
     
@@ -2241,6 +2336,10 @@ data class CapabilityState (
     var `remoteCommands`: kotlin.Boolean
     , 
     var `screenMirror`: kotlin.Boolean
+    , 
+    var `calls`: kotlin.Boolean
+    , 
+    var `sms`: kotlin.Boolean
     
 ){
     
@@ -2267,6 +2366,8 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2280,7 +2381,9 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.allocationSize(value.`clipboard`) +
             FfiConverterBoolean.allocationSize(value.`remoteInput`) +
             FfiConverterBoolean.allocationSize(value.`remoteCommands`) +
-            FfiConverterBoolean.allocationSize(value.`screenMirror`)
+            FfiConverterBoolean.allocationSize(value.`screenMirror`) +
+            FfiConverterBoolean.allocationSize(value.`calls`) +
+            FfiConverterBoolean.allocationSize(value.`sms`)
     )
 
     override fun write(value: CapabilityState, buf: ByteBuffer) {
@@ -2294,6 +2397,46 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.write(value.`remoteInput`, buf)
             FfiConverterBoolean.write(value.`remoteCommands`, buf)
             FfiConverterBoolean.write(value.`screenMirror`, buf)
+            FfiConverterBoolean.write(value.`calls`, buf)
+            FfiConverterBoolean.write(value.`sms`, buf)
+    }
+}
+
+
+
+data class ContactItem (
+    var `displayName`: kotlin.String
+    , 
+    var `phoneNumber`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeContactItem: FfiConverterRustBuffer<ContactItem> {
+    override fun read(buf: ByteBuffer): ContactItem {
+        return ContactItem(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ContactItem) = (
+            FfiConverterString.allocationSize(value.`displayName`) +
+            FfiConverterString.allocationSize(value.`phoneNumber`)
+    )
+
+    override fun write(value: ContactItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`displayName`, buf)
+            FfiConverterString.write(value.`phoneNumber`, buf)
     }
 }
 
@@ -2496,6 +2639,127 @@ public object FfiConverterTypeRemoteCommandSpecInfo: FfiConverterRustBuffer<Remo
     override fun write(value: RemoteCommandSpecInfo, buf: ByteBuffer) {
             FfiConverterString.write(value.`commandId`, buf)
             FfiConverterString.write(value.`label`, buf)
+    }
+}
+
+
+
+data class SmsMessageEntry (
+    var `id`: kotlin.Long
+    , 
+    var `threadId`: kotlin.Long
+    , 
+    var `address`: kotlin.String
+    , 
+    var `body`: kotlin.String
+    , 
+    var `dateMs`: kotlin.Long
+    , 
+    var `outgoing`: kotlin.Boolean
+    , 
+    var `read`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSmsMessageEntry: FfiConverterRustBuffer<SmsMessageEntry> {
+    override fun read(buf: ByteBuffer): SmsMessageEntry {
+        return SmsMessageEntry(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SmsMessageEntry) = (
+            FfiConverterLong.allocationSize(value.`id`) +
+            FfiConverterLong.allocationSize(value.`threadId`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterString.allocationSize(value.`body`) +
+            FfiConverterLong.allocationSize(value.`dateMs`) +
+            FfiConverterBoolean.allocationSize(value.`outgoing`) +
+            FfiConverterBoolean.allocationSize(value.`read`)
+    )
+
+    override fun write(value: SmsMessageEntry, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`id`, buf)
+            FfiConverterLong.write(value.`threadId`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterString.write(value.`body`, buf)
+            FfiConverterLong.write(value.`dateMs`, buf)
+            FfiConverterBoolean.write(value.`outgoing`, buf)
+            FfiConverterBoolean.write(value.`read`, buf)
+    }
+}
+
+
+
+data class SmsThreadItem (
+    var `threadId`: kotlin.Long
+    , 
+    var `address`: kotlin.String
+    , 
+    var `contactName`: kotlin.String
+    , 
+    var `snippet`: kotlin.String
+    , 
+    var `dateMs`: kotlin.Long
+    , 
+    var `unreadCount`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSmsThreadItem: FfiConverterRustBuffer<SmsThreadItem> {
+    override fun read(buf: ByteBuffer): SmsThreadItem {
+        return SmsThreadItem(
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SmsThreadItem) = (
+            FfiConverterLong.allocationSize(value.`threadId`) +
+            FfiConverterString.allocationSize(value.`address`) +
+            FfiConverterString.allocationSize(value.`contactName`) +
+            FfiConverterString.allocationSize(value.`snippet`) +
+            FfiConverterLong.allocationSize(value.`dateMs`) +
+            FfiConverterUInt.allocationSize(value.`unreadCount`)
+    )
+
+    override fun write(value: SmsThreadItem, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`threadId`, buf)
+            FfiConverterString.write(value.`address`, buf)
+            FfiConverterString.write(value.`contactName`, buf)
+            FfiConverterString.write(value.`snippet`, buf)
+            FfiConverterLong.write(value.`dateMs`, buf)
+            FfiConverterUInt.write(value.`unreadCount`, buf)
     }
 }
 
@@ -2722,6 +2986,48 @@ sealed class IncomingEvent {
     object AndroidAppsRequested : IncomingEvent()
     
     
+    object ContactsRequested : IncomingEvent()
+    
+    
+    data class SmsThreadsRequested(
+        val `limit`: kotlin.UInt) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SmsMessagesRequested(
+        val `threadId`: kotlin.Long, 
+        val `limit`: kotlin.UInt) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SmsSendRequested(
+        val `requestId`: kotlin.String, 
+        val `address`: kotlin.String, 
+        val `body`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CallAudioTargetChanged(
+        val `target`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -2771,6 +3077,22 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 FfiConverterString.read(buf),
                 )
             10 -> IncomingEvent.AndroidAppsRequested
+            11 -> IncomingEvent.ContactsRequested
+            12 -> IncomingEvent.SmsThreadsRequested(
+                FfiConverterUInt.read(buf),
+                )
+            13 -> IncomingEvent.SmsMessagesRequested(
+                FfiConverterLong.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            14 -> IncomingEvent.SmsSendRequested(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            15 -> IncomingEvent.CallAudioTargetChanged(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -2850,6 +3172,43 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 4UL
             )
         }
+        is IncomingEvent.ContactsRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is IncomingEvent.SmsThreadsRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`limit`)
+            )
+        }
+        is IncomingEvent.SmsMessagesRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.`threadId`)
+                + FfiConverterUInt.allocationSize(value.`limit`)
+            )
+        }
+        is IncomingEvent.SmsSendRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`requestId`)
+                + FfiConverterString.allocationSize(value.`address`)
+                + FfiConverterString.allocationSize(value.`body`)
+            )
+        }
+        is IncomingEvent.CallAudioTargetChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`target`)
+            )
+        }
     }
 
     override fun write(value: IncomingEvent, buf: ByteBuffer) {
@@ -2906,6 +3265,33 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
             }
             is IncomingEvent.AndroidAppsRequested -> {
                 buf.putInt(10)
+                Unit
+            }
+            is IncomingEvent.ContactsRequested -> {
+                buf.putInt(11)
+                Unit
+            }
+            is IncomingEvent.SmsThreadsRequested -> {
+                buf.putInt(12)
+                FfiConverterUInt.write(value.`limit`, buf)
+                Unit
+            }
+            is IncomingEvent.SmsMessagesRequested -> {
+                buf.putInt(13)
+                FfiConverterLong.write(value.`threadId`, buf)
+                FfiConverterUInt.write(value.`limit`, buf)
+                Unit
+            }
+            is IncomingEvent.SmsSendRequested -> {
+                buf.putInt(14)
+                FfiConverterString.write(value.`requestId`, buf)
+                FfiConverterString.write(value.`address`, buf)
+                FfiConverterString.write(value.`body`, buf)
+                Unit
+            }
+            is IncomingEvent.CallAudioTargetChanged -> {
+                buf.putInt(15)
+                FfiConverterString.write(value.`target`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -3012,6 +3398,34 @@ public object FfiConverterSequenceTypeAndroidAppItem: FfiConverterRustBuffer<Lis
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeContactItem: FfiConverterRustBuffer<List<ContactItem>> {
+    override fun read(buf: ByteBuffer): List<ContactItem> {
+        val len = buf.getInt()
+        return List<ContactItem>(len) {
+            FfiConverterTypeContactItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ContactItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeContactItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ContactItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeContactItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypePeerInfo: FfiConverterRustBuffer<List<PeerInfo>> {
     override fun read(buf: ByteBuffer): List<PeerInfo> {
         val len = buf.getInt()
@@ -3058,6 +3472,62 @@ public object FfiConverterSequenceTypeRemoteCommandSpecInfo: FfiConverterRustBuf
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeRemoteCommandSpecInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSmsMessageEntry: FfiConverterRustBuffer<List<SmsMessageEntry>> {
+    override fun read(buf: ByteBuffer): List<SmsMessageEntry> {
+        val len = buf.getInt()
+        return List<SmsMessageEntry>(len) {
+            FfiConverterTypeSmsMessageEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SmsMessageEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSmsMessageEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SmsMessageEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSmsMessageEntry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSmsThreadItem: FfiConverterRustBuffer<List<SmsThreadItem>> {
+    override fun read(buf: ByteBuffer): List<SmsThreadItem> {
+        val len = buf.getInt()
+        return List<SmsThreadItem>(len) {
+            FfiConverterTypeSmsThreadItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SmsThreadItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSmsThreadItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SmsThreadItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSmsThreadItem.write(it, buf)
         }
     }
 }
