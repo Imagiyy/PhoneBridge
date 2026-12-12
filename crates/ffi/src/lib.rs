@@ -481,7 +481,7 @@ impl NodeInner {
                     self.push_event(IncomingEvent::ClipboardUpdated { mime_type, data });
                 }
             }
-            Some(Body::RemoteCommandList(list)) if dev.capabilities.remote_commands => {
+            Some(Body::RemoteCommandList(list)) => {
                 let cmds: Vec<RemoteCommandSpecInfo> = list
                     .commands
                     .into_iter()
@@ -1344,7 +1344,11 @@ impl PhoneBridgeCore {
         capability: String,
         enabled: bool,
     ) -> Result<(), FfiError> {
-        self.store.set_capability(&endpoint_id, &capability, enabled)
+        self.store.set_capability(&endpoint_id, &capability, enabled)?;
+        if capability == "remote_commands" && enabled {
+            let _ = self.run_remote_command(Some(endpoint_id), "__list__".into());
+        }
+        Ok(())
     }
 
     pub fn list_peers(&self) -> Vec<PeerInfo> {

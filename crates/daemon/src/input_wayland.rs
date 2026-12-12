@@ -767,3 +767,54 @@ xkb_symbols "us" {
 };
 };
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    #[ignore = "requires active Wayland compositor (Hyprland) session"]
+    fn wayland_virtual_pointer_moves_cursor_live() {
+        let handle = spawn_virtual_input().expect("virtual input handle");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+
+        let read_pos = || -> (i32, i32) {
+            let out = Command::new("hyprctl").arg("cursorpos").output().unwrap();
+            let s = String::from_utf8_lossy(&out.stdout);
+            let mut parts = s.trim().split(',');
+            let x: i32 = parts.next().unwrap().trim().parse().unwrap();
+            let y: i32 = parts.next().unwrap().trim().parse().unwrap();
+            (x, y)
+        };
+
+        let (x0, y0) = read_pos();
+        handle
+            .send_pointer(PointerEvent {
+                kind: PointerEventKind::MoveRel as i32,
+                dx: 30.0,
+                dy: 20.0,
+                button: 0,
+                pressed: false,
+                delta: 0.0,
+            })
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let (x1, y1) = read_pos();
+        handle
+            .send_pointer(PointerEvent {
+                kind: PointerEventKind::MoveRel as i32,
+                dx: -30.0,
+                dy: -20.0,
+                button: 0,
+                pressed: false,
+                delta: 0.0,
+            })
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(
+            x1 != x0 || y1 != y0,
+            "expected Hyprland cursor to move from ({x0},{y0}), got ({x1},{y1})"
+        );
+    }
+}

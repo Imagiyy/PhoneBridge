@@ -1214,6 +1214,24 @@ private fun RemoteTab(
             }
         }
 
+        if (state.lastCommandFeedback.isNotEmpty()) {
+            item {
+                val isErr = state.lastCommandFeedback.startsWith("Rejected:")
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = (if (isErr) BridgePalette.Amber else BridgePalette.Accent).copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, (if (isErr) BridgePalette.Amber else BridgePalette.Accent).copy(alpha = 0.35f)),
+                ) {
+                    Text(
+                        text = state.lastCommandFeedback,
+                        color = if (isErr) BridgePalette.Amber else BridgePalette.Accent,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
         item {
             BridgeCard {
                 Row(

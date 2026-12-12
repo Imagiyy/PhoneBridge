@@ -78,6 +78,7 @@ pub struct DaemonState {
     incoming_rx: Arc<Mutex<HashMap<String, (EndpointId, IncomingFileReceiver)>>>,
     pending_offers: Arc<Mutex<HashMap<String, oneshot::Sender<FileAccept>>>>,
     pending_done: Arc<Mutex<HashMap<String, oneshot::Sender<FileDone>>>>,
+    last_input_denied: Mutex<Option<Instant>>,
     next_msg_id: AtomicU64,
     next_link_gen: AtomicU64,
 }
@@ -140,6 +141,7 @@ impl DaemonState {
             incoming_rx: Arc::new(Mutex::new(HashMap::new())),
             pending_offers: Arc::new(Mutex::new(HashMap::new())),
             pending_done: Arc::new(Mutex::new(HashMap::new())),
+            last_input_denied: Mutex::new(None),
             next_msg_id: AtomicU64::new(1),
             next_link_gen: AtomicU64::new(1),
         });
@@ -500,6 +502,32 @@ impl DaemonState {
         Ok(())
     }
 
+    async fn notify_input_disabled(&self, link: &Arc<IrohLink>) {
+        let now = Instant::now();
+        {
+            let mut last = self.last_input_denied.lock().await;
+            if let Some(prev) = *last {
+                if now.duration_since(prev) < Duration::from_secs(3) {
+                    return;
+                }
+            }
+            *last = Some(now);
+        }
+        info!("ignored remote input event because remote_input capability is OFF on this PC");
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::RemoteCommandResult(RemoteCommandResult {
+                command_id: "remote_input".into(),
+                ok: false,
+                message: "Remote input is OFF on Laptop — enable it in Desktop GUI -> Devices".into(),
+            })),
+        };
+        let _ = link.send_envelope(&env).await;
+    }
+
     async fn dispatch_envelope(self: &Arc<Self>, link: &Arc<IrohLink>, env: Envelope) {
         let peer_id = link.remote_id();
         let peer_str = peer_id.to_string();
@@ -603,20 +631,42 @@ impl DaemonState {
                     }
                 }
             }
-            Some(Body::PointerEvent(ev)) if dev.capabilities.remote_input => {
+            Some(Body::PointerEvent(ev)) => {
+                if !dev.capabilities.remote_input {
+                    self.notify_input_disabled(link).await;
+                    return;
+                }
                 if let Some(ref input) = self.virtual_input {
                     let _ = input.send_pointer(ev);
                 }
             }
-            Some(Body::KeyEvent(ev)) if dev.capabilities.remote_input => {
+            Some(Body::KeyEvent(ev)) => {
+                if !dev.capabilities.remote_input {
+                    self.notify_input_disabled(link).await;
+                    return;
+                }
                 if let Some(ref input) = self.virtual_input {
                     let _ = input.send_key(ev);
                 }
             }
             Some(Body::RemoteCommandExec(exec)) => {
                 let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                if exec.command_id == "__list__" {
+                    if dev.capabilities.remote_commands {
+                        let list_env = Envelope {
+                            version: PROTOCOL_VERSION,
+                            id: msg_id,
+                            reply_to: env.id,
+                            body: Some(Body::RemoteCommandList(RemoteCommandList {
+                                commands: self.commands.wire_specs(),
+                            })),
+                        };
+                        let _ = link.send_envelope(&list_env).await;
+                    }
+                    return;
+                }
                 let (ok, message) = if !dev.capabilities.remote_commands {
-                    (false, "remote_commands capability disabled".into())
+                    (false, "Enable 'Remote commands' in Laptop Desktop GUI -> Devices".into())
                 } else {
                     self.commands.execute(&exec.command_id).await
                 };
