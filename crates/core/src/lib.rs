@@ -1,5 +1,6 @@
 //! Shared protocol, identity, pairing, and transport abstractions for PhoneBridge.
 
+pub mod apps;
 pub mod clipboard;
 pub mod commands;
 pub mod identity;

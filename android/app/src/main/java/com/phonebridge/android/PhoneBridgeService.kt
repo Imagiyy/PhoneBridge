@@ -12,7 +12,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uniffi.phonebridge_ffi.AndroidAppItem
 import uniffi.phonebridge_ffi.DesktopMediaInfo
 import uniffi.phonebridge_ffi.IncomingEvent
 import uniffi.phonebridge_ffi.PeerInfo
@@ -41,6 +46,7 @@ import uniffi.phonebridge_ffi.PhoneBridgeCore
 import uniffi.phonebridge_ffi.PingResult
 import uniffi.phonebridge_ffi.RemoteCommandSpecInfo
 import uniffi.phonebridge_ffi.TransferInfo
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 data class PhoneMediaState(
@@ -88,6 +94,9 @@ class PhoneBridgeService : Service() {
 
         @Volatile
         private var coreInstance: PhoneBridgeCore? = null
+
+        @Volatile
+        private var appContextRef: Context? = null
 
         @Volatile
         private var appInForeground: Boolean = false
@@ -153,8 +162,62 @@ class PhoneBridgeService : Service() {
             CoroutineScope(Dispatchers.IO).launch {
                 val res = runCatching { core.setCapability(endpointId, capability, enabled) }
                 refreshState()
+                if (res.isSuccess && capability == "screen_mirror" && enabled) {
+                    appContextRef?.let { syncAndroidApps(it) }
+                }
                 onDone(res)
             }
+        }
+
+        fun syncApps(context: Context, onDone: (Result<Int>) -> Unit) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { syncAndroidApps(context) }
+                onDone(res)
+            }
+        }
+
+        private fun drawableToPngBytes(drawable: Drawable, sizePx: Int = 96): ByteArray {
+            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            val bos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 90, bos)
+            bmp.recycle()
+            val bytes = bos.toByteArray()
+            return if (bytes.size <= 128 * 1024) bytes else ByteArray(0)
+        }
+
+        fun syncAndroidApps(context: Context): Int {
+            val core = coreInstance ?: return 0
+            if (!_uiState.value.peers.any { !it.revoked && it.connected && it.capabilities.screenMirror }) {
+                return 0
+            }
+            val pm = context.packageManager
+            val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(query, 0)
+            }
+            val seen = HashSet<String>()
+            val items = mutableListOf<AndroidAppItem>()
+            for (ri in resolved) {
+                val ai = ri.activityInfo ?: continue
+                val pkg = ai.packageName ?: continue
+                if (!seen.add(pkg)) continue
+                val label = runCatching { ri.loadLabel(pm).toString() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: pkg
+                val iconPng = runCatching {
+                    drawableToPngBytes(ri.loadIcon(pm))
+                }.getOrDefault(ByteArray(0))
+                items.add(AndroidAppItem(packageName = pkg, label = label, iconPng = iconPng))
+            }
+            items.sortBy { it.label.lowercase() }
+            core.sendAndroidAppCatalog(items)
+            return items.size
         }
 
         fun sendMediaCommand(endpointId: String?, action: String, onDone: (Result<Unit>) -> Unit) {
@@ -339,6 +402,7 @@ class PhoneBridgeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        appContextRef = applicationContext
         createNotificationChannels()
         val notif = buildNotification("Starting PhoneBridge node...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -425,6 +489,9 @@ class PhoneBridgeService : Service() {
                         val hasPeer = st.peers.any { !it.revoked && it.connected }
                         if (hasPeer && !hadConnectedPeer) {
                             PhoneBridgeNotificationListener.syncNow()
+                            if (st.peers.any { !it.revoked && it.connected && it.capabilities.screenMirror }) {
+                                syncAndroidApps(applicationContext)
+                            }
                         }
                         hadConnectedPeer = hasPeer
                         if (st.batteryLevel >= 0) {
@@ -509,6 +576,18 @@ class PhoneBridgeService : Service() {
                         lastCommandFeedback = if (ev.ok) ev.message else "Rejected: ${ev.message}",
                         statusMessage = if (ev.ok) ev.message else "Command failed: ${ev.message}",
                     )
+                }
+                is IncomingEvent.AndroidAppsRequested -> {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val count = syncAndroidApps(applicationContext)
+                            if (count > 0) {
+                                _uiState.value = _uiState.value.copy(
+                                    statusMessage = "Synced $count apps to PC",
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -22,8 +22,9 @@ use phonebridge_core::{
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        Body, FileAccept, FileDone, FindPhone, MediaCommand, MediaState, NotificationDismiss,
-        NotificationReply, Ping, Pong, RemoteCommandList, RemoteCommandResult,
+        AndroidAppListRequest, Body, FileAccept, FileDone, FindPhone, MediaCommand, MediaState,
+        NotificationDismiss, NotificationReply, Ping, Pong, RemoteCommandList,
+        RemoteCommandResult,
     },
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
@@ -43,6 +44,7 @@ use crate::{
     clipboard_wayland::{LocalClipboardClip, WaylandClipboardHandle, spawn_wayland_clipboard},
     commands::CommandRegistry,
     input_wayland::{VirtualInputHandle, spawn_virtual_input},
+    mirror::{MirrorManager, discover_v4l2_sinks, v4l2_setup_help_message},
     mpris,
     notifications::{DesktopNotifEvent, NotificationBridge},
     store::DeviceStore,
@@ -66,6 +68,7 @@ pub struct DaemonState {
     clipboard_guard: Arc<Mutex<ClipboardGuard>>,
     virtual_input: Option<VirtualInputHandle>,
     commands: Arc<CommandRegistry>,
+    mirror: Arc<MirrorManager>,
     pairing_session: Mutex<Option<PairingSession>>,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
@@ -90,6 +93,7 @@ impl DaemonState {
         device_name: String,
         store: Arc<DeviceStore>,
         downloads_dir: PathBuf,
+        state_dir: PathBuf,
     ) -> Result<(
         Arc<Self>,
         Option<tokio::sync::mpsc::UnboundedReceiver<DesktopNotifEvent>>,
@@ -115,6 +119,7 @@ impl DaemonState {
         };
         let virtual_input = spawn_virtual_input();
         let commands = Arc::new(CommandRegistry::load_default_location());
+        let mirror = Arc::new(MirrorManager::new(&state_dir));
         let origin_id = format!("linux-{}", now_unix_ms());
 
         let state = Arc::new(Self {
@@ -129,6 +134,7 @@ impl DaemonState {
             clipboard_guard: Arc::new(Mutex::new(ClipboardGuard::new(origin_id))),
             virtual_input,
             commands,
+            mirror,
             pairing_session: Mutex::new(None),
             peers: RwLock::new(HashMap::new()),
             pending_pings: Mutex::new(HashMap::new()),
@@ -405,8 +411,11 @@ impl DaemonState {
         let cmd_state = self.clone();
         tokio::spawn(async move {
             let dev = cmd_state.store.get(&peer_id.to_string()).ok().flatten();
-            if dev.is_some_and(|d| d.capabilities.remote_commands) {
+            if dev.as_ref().is_some_and(|d| d.capabilities.remote_commands) {
                 cmd_state.push_command_list(&peer_id).await;
+            }
+            if dev.as_ref().is_some_and(|d| d.capabilities.screen_mirror) {
+                cmd_state.request_android_apps(&peer_id).await;
             }
         });
         tokio::spawn(async move {
@@ -423,6 +432,17 @@ impl DaemonState {
             body: Some(Body::RemoteCommandList(RemoteCommandList {
                 commands: self.commands.wire_specs(),
             })),
+        };
+        let _ = self.send_to_live_peer(peer_id, &env).await;
+    }
+
+    async fn request_android_apps(&self, peer_id: &EndpointId) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to: 0,
+            body: Some(Body::AndroidAppListRequest(AndroidAppListRequest {})),
         };
         let _ = self.send_to_live_peer(peer_id, &env).await;
     }
@@ -756,6 +776,19 @@ impl DaemonState {
             Some(Body::FileDone(done)) => {
                 if let Some(tx) = self.pending_done.lock().await.remove(&done.transfer_id) {
                     let _ = tx.send(done);
+                }
+            }
+            Some(Body::AndroidAppList(list)) if dev.capabilities.screen_mirror => {
+                match self.mirror.apply_app_catalog_batch(&peer_str, list).await {
+                    Ok(Some(count)) => {
+                        self.record_activity(
+                            "apps",
+                            format!("Synced {count} Android app(s) from {}", dev.name),
+                        )
+                        .await;
+                    }
+                    Ok(None) => {}
+                    Err(err) => warn!("failed saving Android app catalog: {err}"),
                 }
             }
             _ => {}
@@ -1215,9 +1248,13 @@ impl DaemonState {
                 enabled,
             } => match state.store.set_capability(&endpoint_id, &capability, enabled) {
                 Ok(()) => {
-                    if capability == "remote_commands" && enabled {
+                    if enabled {
                         if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
-                            state.push_command_list(&parsed).await;
+                            if capability == "remote_commands" {
+                                state.push_command_list(&parsed).await;
+                            } else if capability == "screen_mirror" {
+                                state.request_android_apps(&parsed).await;
+                            }
                         }
                     }
                     IpcResponse::Ok {
@@ -1477,8 +1514,133 @@ impl DaemonState {
                     IpcResponse::Error { message }
                 }
             }
+            IpcRequest::ListApps { endpoint_id } => IpcResponse::AndroidApps {
+                apps: state.mirror.list_apps(endpoint_id.as_deref()).await,
+            },
+            IpcRequest::SyncApps { endpoint_id } => {
+                let target_id = match ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                    Ok(id) => id,
+                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                };
+                if !state.has_live_link(&target_id).await {
+                    return IpcResponse::Error {
+                        message: "peer is offline; cannot sync apps".into(),
+                    };
+                }
+                state.request_android_apps(&target_id).await;
+                IpcResponse::Ok {
+                    message: "requested Android app catalog sync".into(),
+                }
+            }
+            IpcRequest::LaunchApp {
+                endpoint_id,
+                package_name,
+            } => {
+                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                match state.mirror.launch_app(&package_name).await {
+                    Ok(sess) => {
+                        state
+                            .record_activity("mirror", format!("Launched {} ({})", sess.label, sess.target))
+                            .await;
+                        IpcResponse::Ok {
+                            message: format!(
+                                "running {} [class={} pid={}]",
+                                sess.label,
+                                sess.window_class.as_deref().unwrap_or("-"),
+                                sess.pid
+                            ),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::StartMirror {
+                endpoint_id,
+                keep_awake,
+            } => {
+                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                match state.mirror.start_mirror(keep_awake.unwrap_or(true)).await {
+                    Ok(sess) => {
+                        state
+                            .record_activity("mirror", "Started phone screen mirror".into())
+                            .await;
+                        IpcResponse::Ok {
+                            message: format!("mirror started [pid={}]", sess.pid),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::StartWebcam {
+                endpoint_id,
+                v4l2_sink,
+                facing,
+                camera_size,
+                preview_window,
+            } => {
+                if let Err(e) = ensure_screen_mirror_enabled(&state.store, endpoint_id) {
+                    return IpcResponse::Error { message: e.to_string() };
+                }
+                match state
+                    .mirror
+                    .start_webcam(
+                        v4l2_sink,
+                        facing,
+                        camera_size,
+                        preview_window.unwrap_or(false),
+                    )
+                    .await
+                {
+                    Ok(sess) => {
+                        state
+                            .record_activity("webcam", format!("Webcam streaming ({})", sess.target))
+                            .await;
+                        IpcResponse::Ok {
+                            message: format!("{} [pid={}]", sess.label, sess.pid),
+                        }
+                    }
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
+            IpcRequest::StopScrcpy { session_id } => {
+                let count = state.mirror.stop_session(session_id.as_deref()).await;
+                IpcResponse::Ok {
+                    message: format!("stopped {count} scrcpy session(s)"),
+                }
+            }
+            IpcRequest::ListScrcpySessions => IpcResponse::ScrcpySessions {
+                sessions: state.mirror.list_sessions().await,
+            },
+            IpcRequest::ListV4l2Sinks => {
+                let (sinks, loopback_loaded) = discover_v4l2_sinks();
+                let help = v4l2_setup_help_message(loopback_loaded);
+                IpcResponse::V4l2Sinks {
+                    sinks,
+                    loopback_loaded,
+                    help,
+                }
+            }
         }
     }
+}
+
+fn ensure_screen_mirror_enabled(store: &DeviceStore, explicit: Option<String>) -> Result<EndpointId> {
+    let target_id = resolve_target_peer(store, explicit)?;
+    let dev = store.get(&target_id.to_string())?;
+    if dev.is_none_or(|d| !d.capabilities.screen_mirror) {
+        anyhow::bail!("screen_mirror capability is disabled (enable 'Screen mirror' for this phone in Devices)");
+    }
+    Ok(target_id)
 }
 
 fn build_qr_rows(qr_json: &str) -> Vec<String> {

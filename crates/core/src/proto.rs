@@ -10,11 +10,12 @@ pub mod pb {
 }
 
 pub use pb::{
-    envelope::Body, BatteryStatus, ClipboardUpdate, DeviceKind, Envelope, Error as ProtoError,
-    FileAccept, FileChunk, FileDone, FileOffer, FindPhone, KeyEvent, KeyEventKind, MediaCommand,
-    MediaState, NotificationDismiss, NotificationPost, NotificationReply, PairRequest,
-    PairResponse, Ping, PointerEvent, PointerEventKind, Pong, RemoteCommandExec,
-    RemoteCommandList, RemoteCommandResult, RemoteCommandSpec,
+    envelope::Body, AndroidAppEntry, AndroidAppList, AndroidAppListRequest, BatteryStatus,
+    ClipboardUpdate, DeviceKind, Envelope, Error as ProtoError, FileAccept, FileChunk, FileDone,
+    FileOffer, FindPhone, KeyEvent, KeyEventKind, MediaCommand, MediaState, NotificationDismiss,
+    NotificationPost, NotificationReply, PairRequest, PairResponse, Ping, PointerEvent,
+    PointerEventKind, Pong, RemoteCommandExec, RemoteCommandList, RemoteCommandResult,
+    RemoteCommandSpec,
 };
 
 /// Wire protocol version for Phase 1+.
@@ -137,6 +138,33 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, LinkError::UnsupportedVersion(99)));
+    }
+
+    #[tokio::test]
+    async fn round_trip_android_app_list_envelope() {
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id: 77,
+            reply_to: 0,
+            body: Some(Body::AndroidAppList(AndroidAppList {
+                apps: vec![AndroidAppEntry {
+                    package_name: "com.android.settings".into(),
+                    label: "Settings".into(),
+                    icon_png: b"\x89PNG\r\n\x1a\nabc".to_vec(),
+                }],
+                clear_existing: true,
+                has_more: false,
+            })),
+        };
+        let mut buf = Vec::new();
+        write_framed_envelope(&mut buf, &env, MAX_FRAME_BYTES)
+            .await
+            .unwrap();
+        let mut cursor = std::io::Cursor::new(buf);
+        let decoded = read_framed_envelope(&mut cursor, MAX_FRAME_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(decoded, env);
     }
 }
 

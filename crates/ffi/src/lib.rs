@@ -21,10 +21,11 @@ use phonebridge_core::{
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
-        BatteryStatus, Body, FileAccept, FileDone, KeyEvent, KeyEventKind, MediaCommand, MediaState,
-        NotificationDismiss, NotificationPost, Ping, PointerEvent, PointerEventKind, Pong,
-        RemoteCommandExec,
+        AndroidAppEntry, AndroidAppList, BatteryStatus, Body, FileAccept, FileDone, KeyEvent,
+        KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost, Ping,
+        PointerEvent, PointerEventKind, Pong, RemoteCommandExec,
     },
+    sanitize::{is_valid_png_icon, sanitize_desktop_text, validate_package_name},
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
         stream_file_chunks,
@@ -86,6 +87,7 @@ pub struct CapabilityState {
     pub clipboard: bool,
     pub remote_input: bool,
     pub remote_commands: bool,
+    pub screen_mirror: bool,
 }
 
 impl From<&Capabilities> for CapabilityState {
@@ -100,6 +102,7 @@ impl From<&Capabilities> for CapabilityState {
             clipboard: c.clipboard,
             remote_input: c.remote_input,
             remote_commands: c.remote_commands,
+            screen_mirror: c.screen_mirror,
         }
     }
 }
@@ -165,6 +168,13 @@ pub struct RemoteCommandSpecInfo {
     pub label: String,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AndroidAppItem {
+    pub package_name: String,
+    pub label: String,
+    pub icon_png: Vec<u8>,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum IncomingEvent {
     FindPhone { active: bool },
@@ -176,6 +186,7 @@ pub enum IncomingEvent {
     ClipboardUpdated { mime_type: String, data: Vec<u8> },
     RemoteCommandsUpdated { commands: Vec<RemoteCommandSpecInfo> },
     RemoteCommandResult { command_id: String, ok: bool, message: String },
+    AndroidAppsRequested,
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -570,6 +581,9 @@ impl NodeInner {
                 if let Some(tx) = self.pending_done.lock().await.remove(&done.transfer_id) {
                     let _ = tx.send(done);
                 }
+            }
+            Some(Body::AndroidAppListRequest(_)) if dev.capabilities.screen_mirror => {
+                self.push_event(IncomingEvent::AndroidAppsRequested);
             }
             _ => {}
         }
@@ -1363,6 +1377,59 @@ impl PhoneBridgeCore {
             let _ = self.run_remote_command(Some(endpoint_id), "__list__".into());
         }
         Ok(())
+    }
+
+    pub fn send_android_app_catalog(&self, apps: Vec<AndroidAppItem>) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let validated: Vec<AndroidAppEntry> = apps
+            .into_iter()
+            .filter_map(|item| {
+                let pkg = validate_package_name(&item.package_name).ok()?.to_string();
+                let label = sanitize_desktop_text(&item.label, &pkg);
+                let icon_png = if is_valid_png_icon(&item.icon_png) {
+                    item.icon_png
+                } else {
+                    Vec::new()
+                };
+                Some(AndroidAppEntry {
+                    package_name: pkg,
+                    label,
+                    icon_png,
+                })
+            })
+            .collect();
+
+        const BATCH_SIZE: usize = 25;
+        let total = validated.len();
+        self.rt.block_on(async move {
+            if total == 0 {
+                inner
+                    .broadcast_if(
+                        |c| c.screen_mirror,
+                        Body::AndroidAppList(AndroidAppList {
+                            apps: Vec::new(),
+                            clear_existing: true,
+                            has_more: false,
+                        }),
+                    )
+                    .await;
+                return Ok(());
+            }
+            let chunk_count = total.div_ceil(BATCH_SIZE);
+            for (idx, chunk) in validated.chunks(BATCH_SIZE).enumerate() {
+                inner
+                    .broadcast_if(
+                        |c| c.screen_mirror,
+                        Body::AndroidAppList(AndroidAppList {
+                            apps: chunk.to_vec(),
+                            clear_existing: idx == 0,
+                            has_more: idx + 1 < chunk_count,
+                        }),
+                    )
+                    .await;
+            }
+            Ok(())
+        })
     }
 
     pub fn list_peers(&self) -> Vec<PeerInfo> {

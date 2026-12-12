@@ -503,6 +503,15 @@ fun PhoneBridgeApp(
                             res.onFailure { feedback = "Failed: ${it.message}" }
                         }
                     },
+                    onSyncApps = {
+                        feedback = "Syncing app catalog to PC..."
+                        PhoneBridgeService.syncApps(context) { res ->
+                            feedback = res.fold(
+                                onSuccess = { n -> "Synced $n Android apps to PC" },
+                                onFailure = { "App sync failed: ${it.message}" },
+                            )
+                        }
+                    },
                 )
             }
         }
@@ -1660,6 +1669,7 @@ private fun DevicesTab(
     onPing: (String) -> Unit,
     onRevoke: (PeerInfo) -> Unit,
     onToggleCap: (String, String, Boolean) -> Unit,
+    onSyncApps: () -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -1768,6 +1778,28 @@ private fun DevicesTab(
                             subtitle = "Allowlisted commands only",
                             checked = peer.capabilities.remoteCommands,
                         ) { onToggleCap(peer.endpointId, "remote_commands", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Screen mirror & apps",
+                            subtitle = "Launch Android apps & webcam on PC",
+                            checked = peer.capabilities.screenMirror,
+                        ) { onToggleCap(peer.endpointId, "screen_mirror", it) }
+                        if (peer.capabilities.screenMirror) {
+                            HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Desktop app launcher icons",
+                                    fontSize = 13.sp,
+                                    color = BridgePalette.MutedInk,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                SubtleButton("Sync apps") { onSyncApps() }
+                            }
+                        }
                     }
                 }
             }

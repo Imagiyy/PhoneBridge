@@ -5,6 +5,7 @@ mod commands;
 mod daemon;
 mod input_wayland;
 mod keystore;
+mod mirror;
 mod mpris;
 mod notifications;
 mod store;
@@ -93,7 +94,13 @@ async fn main() -> Result<()> {
     };
 
     let store = Arc::new(DeviceStore::open(&state_dir)?);
-    let (state, notif_rx, clip_rx) =
-        DaemonState::new(identity, local_hostname(), store, downloads_dir).await?;
+    let (state, notif_rx, clip_rx) = DaemonState::new(
+        identity,
+        local_hostname(),
+        store,
+        downloads_dir,
+        state_dir,
+    )
+    .await?;
     state.run(&sock_path, notif_rx, clip_rx).await
 }

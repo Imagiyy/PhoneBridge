@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    apps::{AndroidAppSummary, ScrcpySessionSummary, V4l2SinkInfo},
     pairing::{Capabilities, QrPayload, StoredDeviceKind},
     transfer::TransferStatus,
 };
@@ -62,6 +63,32 @@ pub enum IpcRequest {
         endpoint_id: Option<String>,
         command_id: String,
     },
+    ListApps {
+        endpoint_id: Option<String>,
+    },
+    SyncApps {
+        endpoint_id: Option<String>,
+    },
+    LaunchApp {
+        endpoint_id: Option<String>,
+        package_name: String,
+    },
+    StartMirror {
+        endpoint_id: Option<String>,
+        keep_awake: Option<bool>,
+    },
+    StartWebcam {
+        endpoint_id: Option<String>,
+        v4l2_sink: Option<String>,
+        facing: Option<String>,
+        camera_size: Option<String>,
+        preview_window: Option<bool>,
+    },
+    StopScrcpy {
+        session_id: Option<String>,
+    },
+    ListScrcpySessions,
+    ListV4l2Sinks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +186,17 @@ pub enum IpcResponse {
     },
     Commands {
         commands: Vec<crate::commands::AllowlistedCommand>,
+    },
+    AndroidApps {
+        apps: Vec<AndroidAppSummary>,
+    },
+    ScrcpySessions {
+        sessions: Vec<ScrcpySessionSummary>,
+    },
+    V4l2Sinks {
+        sinks: Vec<V4l2SinkInfo>,
+        loopback_loaded: bool,
+        help: Option<String>,
     },
     Ok {
         message: String,
