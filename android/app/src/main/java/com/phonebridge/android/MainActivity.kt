@@ -78,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1184,6 +1185,9 @@ private fun RemoteTab(
     onRunCommand: (String) -> Unit,
 ) {
     var typedText by remember { mutableStateOf("") }
+    var activeFingers by remember { mutableIntStateOf(0) }
+    var gestureNote by remember { mutableStateOf("") }
+    val hostView = LocalView.current
 
     DisposableEffect(Unit) {
         onDispose { PhoneBridgeService.releaseAllInput() }
@@ -1239,7 +1243,7 @@ private fun RemoteTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MicroHeader("TOUCHPAD")
+                    MicroHeader(if (activeFingers > 0) "TOUCHPAD · $activeFingers FINGER${if (activeFingers > 1) "S" else ""}" else "TOUCHPAD")
                     SubtleButton("Release keys") { PhoneBridgeService.releaseAllInput() }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1252,63 +1256,76 @@ private fun RemoteTab(
                         .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
                         .pointerInput(Unit) {
                             awaitEachGesture {
+                                hostView.parent?.requestDisallowInterceptTouchEvent(true)
                                 val firstDown = awaitFirstDown(requireUnconsumed = false)
                                 firstDown.consume()
                                 val startTime = System.currentTimeMillis()
                                 var maxPointers = 1
+                                activeFingers = 1
                                 var totalMotion = 0.0
                                 var swipeDx = 0.0
                                 var swipeDy = 0.0
                                 var swipeFired = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pressed = event.changes.filter { it.pressed }
-                                    if (pressed.isEmpty()) break
-                                    if (pressed.size > maxPointers) maxPointers = pressed.size
-                                    var meanDx = 0.0
-                                    var meanDy = 0.0
-                                    pressed.forEach {
-                                        val c = it.positionChange()
-                                        meanDx += c.x
-                                        meanDy += c.y
-                                        it.consume()
-                                    }
-                                    meanDx /= pressed.size
-                                    meanDy /= pressed.size
-                                    val stepDist = kotlin.math.hypot(meanDx, meanDy)
-                                    if (stepDist > 0.2) {
-                                        totalMotion += stepDist
-                                        when {
-                                            maxPointers >= 3 -> {
-                                                swipeDx += meanDx
-                                                swipeDy += meanDy
-                                                if (!swipeFired && kotlin.math.hypot(swipeDx, swipeDy) >= 80.0) {
-                                                    swipeFired = true
-                                                    PhoneBridgeService.sendSwipeThree(swipeDx, swipeDy)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) break
+                                        activeFingers = pressed.size
+                                        if (pressed.size > maxPointers) maxPointers = pressed.size
+                                        var meanDx = 0.0
+                                        var meanDy = 0.0
+                                        pressed.forEach {
+                                            val c = it.positionChange()
+                                            meanDx += c.x
+                                            meanDy += c.y
+                                            it.consume()
+                                        }
+                                        meanDx /= pressed.size
+                                        meanDy /= pressed.size
+                                        val stepDist = kotlin.math.hypot(meanDx, meanDy)
+                                        if (stepDist > 0.2) {
+                                            totalMotion += stepDist
+                                            when {
+                                                maxPointers >= 3 -> {
+                                                    swipeDx += meanDx
+                                                    swipeDy += meanDy
+                                                    if (!swipeFired && kotlin.math.hypot(swipeDx, swipeDy) >= 55.0) {
+                                                        swipeFired = true
+                                                        gestureNote = if (kotlin.math.abs(swipeDx) >= kotlin.math.abs(swipeDy)) {
+                                                            if (swipeDx < 0) "3-finger swipe Left → Next workspace" else "3-finger swipe Right → Prev workspace"
+                                                        } else {
+                                                            if (swipeDy < 0) "3-finger swipe Up → Window switcher" else "3-finger swipe Down → Launcher"
+                                                        }
+                                                        PhoneBridgeService.sendSwipeThree(swipeDx, swipeDy)
+                                                    }
                                                 }
-                                            }
-                                            maxPointers == 2 -> {
-                                                if (kotlin.math.abs(meanDy) >= kotlin.math.abs(meanDx)) {
-                                                    PhoneBridgeService.sendPointerScroll(true, -meanDy * 0.9)
-                                                } else {
-                                                    PhoneBridgeService.sendPointerScroll(false, -meanDx * 0.9)
+                                                maxPointers == 2 -> {
+                                                    if (kotlin.math.abs(meanDy) >= kotlin.math.abs(meanDx)) {
+                                                        PhoneBridgeService.sendPointerScroll(true, -meanDy * 0.9)
+                                                    } else {
+                                                        PhoneBridgeService.sendPointerScroll(false, -meanDx * 0.9)
+                                                    }
                                                 }
-                                            }
-                                            totalMotion >= 4.0 -> {
-                                                PhoneBridgeService.sendPointerMove(meanDx * 1.65, meanDy * 1.65)
+                                                totalMotion >= 4.0 -> {
+                                                    PhoneBridgeService.sendPointerMove(meanDx * 1.65, meanDy * 1.65)
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                val elapsed = System.currentTimeMillis() - startTime
-                                if (totalMotion < 14.0 && elapsed < 280L) {
-                                    val btn = when {
-                                        maxPointers >= 3 -> 274u
-                                        maxPointers == 2 -> 273u
-                                        else -> 272u
+                                    val elapsed = System.currentTimeMillis() - startTime
+                                    if (totalMotion < 14.0 && elapsed < 280L) {
+                                        val btn = when {
+                                            maxPointers >= 3 -> 274u
+                                            maxPointers == 2 -> 273u
+                                            else -> 272u
+                                        }
+                                        PhoneBridgeService.sendPointerButton(btn, true)
+                                        PhoneBridgeService.sendPointerButton(btn, false)
                                     }
-                                    PhoneBridgeService.sendPointerButton(btn, true)
-                                    PhoneBridgeService.sendPointerButton(btn, false)
+                                } finally {
+                                    activeFingers = 0
+                                    hostView.parent?.requestDisallowInterceptTouchEvent(false)
                                 }
                             }
                         },
@@ -1348,6 +1365,28 @@ private fun RemoteTab(
                     Box(Modifier.weight(1f)) {
                         SubtleButton("▼") { PhoneBridgeService.sendPointerScroll(true, 15.0) }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("◀ WS") { PhoneBridgeService.sendSwipeThree(120.0, 0.0) }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("WS ▶") { PhoneBridgeService.sendSwipeThree(-120.0, 0.0) }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Switch") { PhoneBridgeService.sendSwipeThree(0.0, -120.0) }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SubtleButton("Launch") { PhoneBridgeService.sendSwipeThree(0.0, 120.0) }
+                    }
+                }
+                if (gestureNote.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(gestureNote, color = BridgePalette.Accent, fontSize = 11.5.sp)
                 }
             }
         }

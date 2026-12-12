@@ -542,18 +542,35 @@ fn trigger_three_finger_swipe(dx: f64, dy: f64) {
     let horizontal = dx.abs() >= dy.abs();
     std::thread::spawn(move || {
         if horizontal {
-            let ws = if dx < 0.0 { "e+1" } else { "e-1" };
-            let _ = std::process::Command::new("hyprctl")
-                .args(["dispatch", "workspace", ws])
+            let ws = if dx < 0.0 { "r+1" } else { "r-1" };
+            let lua_call = format!("hl.dsp.focus({{ workspace = '{ws}' }})");
+            let ok = std::process::Command::new("hyprctl")
+                .args(["dispatch", &lua_call])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                let _ = std::process::Command::new("hyprctl")
+                    .args(["dispatch", "workspace", ws])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
         } else if dy < 0.0 {
-            let _ = std::process::Command::new("noctalia")
+            let ok = std::process::Command::new("noctalia")
                 .args(["msg", "window-switcher", "toggle"])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                let _ = std::process::Command::new("noctalia")
+                    .args(["msg", "window-switcher"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
         } else {
             let _ = std::process::Command::new("noctalia")
                 .args(["msg", "panel-toggle", "launcher"])
