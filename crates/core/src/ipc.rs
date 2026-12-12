@@ -44,6 +44,8 @@ pub enum IpcRequest {
         endpoint_id: String,
         notif_id: String,
     },
+    ClearNotifications,
+    ListActivity,
     MediaStatus {
         endpoint_id: Option<String>,
     },
@@ -84,6 +86,13 @@ pub struct MediaSummary {
     pub duration_ms: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    pub timestamp_ms: u64,
+    pub kind: String,
+    pub summary: String,
+}
+
 /// Device summary returned in IPC responses.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceStatus {
@@ -93,6 +102,10 @@ pub struct DeviceStatus {
     pub revoked: bool,
     pub connected: bool,
     pub link_kind: Option<String>,
+    #[serde(default)]
+    pub last_rtt_ms: Option<u64>,
+    #[serde(default)]
+    pub last_seen_unix_ms: Option<u64>,
     pub battery: Option<PeerBattery>,
     pub capabilities: Capabilities,
 }
@@ -127,6 +140,9 @@ pub enum IpcResponse {
     },
     Notifications {
         notifications: Vec<NotificationSummary>,
+    },
+    Activity {
+        items: Vec<ActivityEntry>,
     },
     Media {
         phone: Option<MediaSummary>,

@@ -192,6 +192,23 @@ impl NotificationBridge {
         self.recent.read().await.clone()
     }
 
+    pub async fn clear_all(&self) -> Result<()> {
+        let desktop_ids: Vec<u32> = {
+            let mut maps = self.maps.lock().await;
+            let ids: Vec<u32> = maps.by_desktop.keys().copied().collect();
+            maps.by_desktop.clear();
+            maps.by_remote.clear();
+            ids
+        };
+        self.recent.write().await.clear();
+        if let Ok(proxy) = self.proxy().await {
+            for id in desktop_ids {
+                let _ = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await;
+            }
+        }
+        Ok(())
+    }
+
     async fn listen_signals(
         &self,
         tx: mpsc::UnboundedSender<DesktopNotifEvent>,

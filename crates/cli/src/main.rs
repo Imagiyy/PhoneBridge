@@ -174,6 +174,11 @@ fn render_human(resp: IpcResponse) -> Result<()> {
         IpcResponse::Notifications { notifications } => {
             println!("{} active notification(s)", notifications.len());
         }
+        IpcResponse::Activity { items } => {
+            for item in items {
+                println!("[{}] {}", item.kind, item.summary);
+            }
+        }
         IpcResponse::Media { phone, desktop } => {
             if let Some(p) = phone {
                 println!(

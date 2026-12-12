@@ -1,594 +1,1685 @@
 #!/usr/bin/env python3
-"""PhoneBridge Desktop GUI — GTK4 + Libadwaita with unified 3-color palette."""
+"""PhoneBridge Desktop GUI (GTK4 / Libadwaita) matching the dark obsidian + teal template."""
 
+from __future__ import annotations
+
+import hashlib
 import json
+import math
 import os
+import pathlib
 import socket
+import subprocess
 import sys
 import threading
+import time
+from typing import Any, Callable
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-# Unified 3-color format matching the Android Compose app:
-# 1. Base obsidian: #0E1116 (elevated card #161B22)
-# 2. Ink off-white: #F1F5F9
-# 3. Accent teal-cyan: #2DD4BF
-CSS = """
-window, .background {
-    background-color: #0E1116;
+
+APP_CSS = """
+window, .pb-root {
+    background-color: #0D1117;
     color: #F1F5F9;
 }
-headerbar {
-    background-color: #161B22;
-    color: #F1F5F9;
-    border-bottom: 1px solid rgba(45, 212, 191, 0.25);
+
+.pb-sidebar {
+    background-color: #0B0F14;
+    border-right: 1px solid #1B222C;
 }
-.pb-card {
-    background-color: #161B22;
-    color: #F1F5F9;
-    border: 1px solid rgba(45, 212, 191, 0.28);
-    border-radius: 12px;
-    padding: 14px;
-}
-.pb-accent {
-    color: #2DD4BF;
-    font-weight: 700;
-}
-.pb-muted {
-    color: #94A3B8;
-}
-button.pb-primary {
+
+.pb-logo-badge {
     background-color: #2DD4BF;
-    color: #0E1116;
-    font-weight: 700;
     border-radius: 8px;
-    padding: 8px 14px;
 }
-button.pb-outline {
+
+.pb-brand-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #F1F5F9;
+}
+
+.pb-nav-btn {
+    background-image: none;
     background-color: transparent;
-    color: #2DD4BF;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    padding: 9px 12px;
+    color: #8B95A5;
+    font-weight: 500;
+    font-size: 13.5px;
+}
+
+.pb-nav-btn:hover {
+    background-color: #131A24;
+    color: #E2E8F0;
+}
+
+.pb-nav-btn.pb-nav-active {
+    background-color: #18202C;
+    color: #F1F5F9;
+    font-weight: 600;
+}
+
+.pb-sidebar-footer {
+    color: #7D8899;
+    font-size: 12px;
+}
+
+.pb-page-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #F1F5F9;
+}
+
+.pb-card {
+    background-color: #131820;
+    border: 1px solid #1E2632;
+    border-radius: 12px;
+}
+
+.pb-pad-hero { padding: 20px 22px; }
+.pb-pad-metric { padding: 16px 18px; }
+.pb-pad-card { padding: 18px 20px; }
+.pb-pad-media { padding: 16px 18px; }
+.pb-pad-recv { padding: 14px 18px; }
+.pb-pad-row { padding: 14px 18px; }
+.pb-pad-banner { padding: 12px 16px; }
+.pb-pad-drop { padding: 30px 24px; }
+
+.pb-dropzone {
+    background-color: #0F141B;
+    border: 1.5px dashed #2A3544;
+    border-radius: 12px;
+}
+
+.pb-dropzone.pb-drop-hover {
+    border-color: #2DD4BF;
+    background-color: rgba(45, 212, 191, 0.06);
+}
+
+.pb-micro-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.7px;
+    color: #7D8899;
+}
+
+.pb-metric-value {
+    font-size: 23px;
+    font-weight: 700;
+    color: #F1F5F9;
+}
+
+.pb-endpoint-value {
+    font-size: 16px;
+    font-weight: 700;
+    font-family: monospace;
+    color: #F1F5F9;
+}
+
+.pb-mono {
+    font-family: monospace;
+    color: #E2E8F0;
+}
+
+.pb-muted {
+    color: #7D8899;
+    font-size: 12.5px;
+}
+
+.pb-title-md {
+    font-size: 17px;
+    font-weight: 700;
+    color: #F1F5F9;
+}
+
+.pb-title-sm {
+    font-size: 14px;
+    font-weight: 600;
+    color: #F1F5F9;
+}
+
+.pb-btn {
+    background-image: none;
+    box-shadow: none;
+    background-color: #1C2430;
+    border: 1px solid #2A3544;
+    border-radius: 8px;
+    color: #E2E8F0;
+    font-weight: 600;
+    font-size: 12.5px;
+    padding: 7px 14px;
+    min-height: 20px;
+}
+
+.pb-btn:hover {
+    background-color: #242E3D;
+    border-color: #364355;
+}
+
+.pb-btn-accent {
+    background-image: none;
+    box-shadow: none;
+    background-color: #2DD4BF;
     border: 1px solid #2DD4BF;
     border-radius: 8px;
-    padding: 8px 14px;
+    color: #091015;
+    font-weight: 700;
+    font-size: 12.5px;
+    padding: 7px 15px;
+    min-height: 20px;
 }
-progressbar trough {
-    background-color: #0E1116;
-    min-height: 8px;
-    border-radius: 4px;
+
+.pb-btn-accent:hover {
+    background-color: #45E3CE;
+    border-color: #45E3CE;
 }
-progressbar progress {
-    background-color: #2DD4BF;
-    border-radius: 4px;
-}
-switch:checked {
-    background-color: #2DD4BF;
-}
-entry {
-    background-color: #0E1116;
-    color: #F1F5F9;
-    border: 1px solid rgba(45, 212, 191, 0.35);
+
+.pb-btn-danger {
+    background-image: none;
+    box-shadow: none;
+    background-color: #131820;
+    border: 1px solid rgba(239, 68, 68, 0.45);
     border-radius: 8px;
+    color: #F87171;
+    font-weight: 600;
+    font-size: 12.5px;
+    padding: 7px 14px;
+    min-height: 20px;
+}
+
+.pb-btn-danger:hover {
+    background-color: rgba(239, 68, 68, 0.12);
+    border-color: #EF4444;
+}
+
+.pb-btn-ghost {
+    background-image: none;
+    box-shadow: none;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: #7D8899;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+.pb-btn-ghost:hover {
+    background-color: #1C2430;
+    color: #F1F5F9;
+}
+
+.pb-pill-ok {
+    background-color: rgba(45, 212, 191, 0.12);
+    border: 1px solid rgba(45, 212, 191, 0.25);
+    border-radius: 999px;
+    color: #2DD4BF;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+}
+
+.pb-pill-off {
+    background-color: rgba(125, 136, 153, 0.12);
+    border: 1px solid rgba(125, 136, 153, 0.25);
+    border-radius: 999px;
+    color: #94A3B8;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+}
+
+.pb-banner-warn {
+    background-color: rgba(180, 120, 10, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 10px;
+    color: #F5B928;
+}
+
+.pb-row-divider {
+    border-top: 1px solid #1E2632;
+}
+
+.pb-art-box {
+    background-color: #1B2B44;
+    border-radius: 10px;
+}
+
+.pb-progress trough {
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: #222B38;
+    border: none;
+}
+
+.pb-progress progress {
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: #2DD4BF;
+}
+
+.pb-entry {
+    background-color: #0D1117;
+    border: 1px solid #263140;
+    border-radius: 8px;
+    color: #F1F5F9;
+    padding: 5px 10px;
+    min-height: 30px;
+}
+
+.pb-entry:focus-within {
+    border-color: #2DD4BF;
+}
+
+.pb-toast {
+    background-color: #18202C;
+    border: 1px solid #2DD4BF;
+    border-radius: 10px;
+    color: #F1F5F9;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+switch.pb-switch {
+    background-color: #26303E;
+    border: none;
+    border-radius: 999px;
+    min-width: 44px;
+    min-height: 24px;
+}
+
+switch.pb-switch:checked {
+    background-color: #2DD4BF;
+}
+
+switch.pb-switch slider {
+    background-color: #FFFFFF;
+    border-radius: 999px;
+    min-width: 18px;
+    min-height: 18px;
+    margin: 3px;
 }
 """
 
+AVATAR_PALETTE = [
+    (0.17, 0.30, 0.49),  # deep blue
+    (0.36, 0.18, 0.43),  # plum
+    (0.11, 0.36, 0.23),  # forest green
+    (0.42, 0.27, 0.14),  # amber brown
+    (0.13, 0.36, 0.42),  # dark teal
+]
 
-def socket_path() -> str:
-    rt = os.environ.get("XDG_RUNTIME_DIR")
-    if rt:
-        return os.path.join(rt, "phonebridge", "phoned.sock")
-    return "/tmp/phonebridge-phoned.sock"
+
+def default_socket_path() -> pathlib.Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        return pathlib.Path(runtime) / "phonebridge" / "phoned.sock"
+    return pathlib.Path("/tmp") / f"phonebridge-{os.getuid()}" / "phoned.sock"
 
 
-def ipc_call(req: dict) -> dict:
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(10.0)
-    sock.connect(socket_path())
-    try:
-        sock.sendall((json.dumps(req) + "\n").encode())
+def downloads_dir() -> pathlib.Path:
+    p = pathlib.Path.home() / "Downloads" / "PhoneBridge"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def ipc_call(payload: dict[str, Any]) -> dict[str, Any]:
+    sock_path = default_socket_path()
+    if not sock_path.exists():
+        return {"type": "error", "message": "phoned is not running"}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(8.0)
+        sock.connect(str(sock_path))
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         buf = bytearray()
         while True:
-            chunk = sock.recv(65536)
+            chunk = sock.recv(4096)
             if not chunk:
                 break
             buf.extend(chunk)
             if b"\n" in chunk:
                 break
-        line = bytes(buf).splitlines()[0].decode()
-        return json.loads(line)
-    finally:
-        sock.close()
+    line = bytes(buf).splitlines()[0].decode("utf-8") if buf else "{}"
+    return json.loads(line)
+
+
+def short_id(ep: str) -> str:
+    if len(ep) <= 14:
+        return ep
+    return f"{ep[:6]}...{ep[-6:]}"
+
+
+def format_age(ts_ms: int | None) -> str:
+    if not ts_ms:
+        return "just now"
+    delta = max(0, int(time.time()) - int(ts_ms // 1000))
+    if delta < 45:
+        return "just now"
+    if delta < 3600:
+        return f"{delta // 60}m"
+    if delta < 86400:
+        return f"{delta // 3600}h"
+    return f"{delta // 86400}d"
+
+
+def format_last_seen(ts_ms: int | None, connected: bool) -> str:
+    if connected:
+        return "just now"
+    if not ts_ms:
+        return "never"
+    age = format_age(ts_ms)
+    return "just now" if age == "just now" else f"{age} ago"
+
+
+def format_route(link_kind: str | None, connected: bool) -> tuple[str, str]:
+    if not connected:
+        return ("Offline", "Waiting for peer")
+    if link_kind == "IrohDirect":
+        return ("Direct", "Peer-to-peer, encrypted")
+    if link_kind == "IrohRelay":
+        return ("Relay", "Encrypted via relay")
+    return (link_kind or "Encrypted", "Peer-to-peer, encrypted")
+
+
+class BatteryRingWidget(Gtk.DrawingArea):
+    def __init__(self) -> None:
+        super().__init__()
+        self.level: int | None = None
+        self.charging: bool = False
+        self.set_content_width(92)
+        self.set_content_height(92)
+        self.set_draw_func(self._draw)
+
+    def update_state(self, level: int | None, charging: bool) -> None:
+        self.level = level
+        self.charging = charging
+        self.queue_draw()
+
+    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
+        cx, cy = width / 2.0, height / 2.0
+        radius = min(width, height) / 2.0 - 7.0
+
+        ctx.set_line_width(7.5)
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+
+        # Background track ring
+        ctx.set_source_rgb(0.15, 0.20, 0.27)
+        ctx.arc(cx, cy, radius, 0, 2.0 * math.pi)
+        ctx.stroke()
+
+        # Progress arc starting from top
+        pct = max(0, min(100, self.level)) if self.level is not None else 0
+        if self.level is not None and pct > 0:
+            start = -math.pi / 2.0
+            end = start + (2.0 * math.pi * (pct / 100.0))
+            ctx.set_source_rgb(0.176, 0.831, 0.749)  # #2DD4BF
+            ctx.arc(cx, cy, radius, start, end)
+            ctx.stroke()
+
+        # Center percentage text
+        pct_text = f"{pct}%" if self.level is not None else "—%"
+        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        ctx.set_font_size(17.5)
+        ext = ctx.text_extents(pct_text)
+        ctx.set_source_rgb(0.945, 0.961, 0.976)  # #F1F5F9
+        ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 2.0)
+        ctx.show_text(pct_text)
+
+        # Sub-caption ("Charging" / "On battery" / "Unknown")
+        sub = (
+            "Charging"
+            if (self.level is not None and self.charging)
+            else ("On battery" if self.level is not None else "Unknown")
+        )
+        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        ctx.set_font_size(9.5)
+        sub_ext = ctx.text_extents(sub)
+        ctx.set_source_rgb(0.49, 0.533, 0.60)  # #7D8899
+        ctx.move_to(cx - sub_ext.width / 2.0 - sub_ext.x_bearing, cy + 13.0)
+        ctx.show_text(sub)
+
+
+class AvatarBadge(Gtk.DrawingArea):
+    def __init__(self, app_name: str) -> None:
+        super().__init__()
+        self.app_name = app_name or "?"
+        self.set_content_width(36)
+        self.set_content_height(36)
+        self.set_valign(Gtk.Align.START)
+        self.set_draw_func(self._draw)
+
+    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
+        digest = hashlib.blake2b(self.app_name.encode("utf-8"), digest_size=1).digest()[0]
+        r, g, b = AVATAR_PALETTE[digest % len(AVATAR_PALETTE)]
+        cx, cy = width / 2.0, height / 2.0
+        ctx.set_source_rgb(r, g, b)
+        ctx.arc(cx, cy, min(width, height) / 2.0, 0, 2.0 * math.pi)
+        ctx.fill()
+
+        letter = self.app_name.strip()[:1].upper() or "?"
+        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        ctx.set_font_size(14.0)
+        ext = ctx.text_extents(letter)
+        ctx.set_source_rgb(0.95, 0.97, 0.99)
+        ctx.move_to(
+            cx - ext.width / 2.0 - ext.x_bearing,
+            cy - ext.height / 2.0 - ext.y_bearing,
+        )
+        ctx.show_text(letter)
 
 
 class QrDrawingArea(Gtk.DrawingArea):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.rows: list[str] = []
-        self.set_content_width(220)
-        self.set_content_height(220)
+        self.set_content_width(216)
+        self.set_content_height(216)
+        self.set_halign(Gtk.Align.CENTER)
         self.set_draw_func(self._draw)
 
     def set_rows(self, rows: list[str]) -> None:
         self.rows = rows
         self.queue_draw()
 
-    def _draw(self, _area, ctx, width: int, height: int) -> None:
-        if not self.rows:
-            return
-        n = len(self.rows)
+    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
         size = min(width, height)
-        margin = 12
-        cell = max(1.0, (size - 2 * margin) / n)
-        ox = (width - cell * n) / 2.0
-        oy = (height - cell * n) / 2.0
+        ox = (width - size) / 2.0
+        oy = (height - size) / 2.0
 
-        # Light quiet zone for reliable phone camera scanning
-        ctx.set_source_rgb(0.945, 0.96, 0.976)  # #F1F5F9
-        ctx.rectangle(ox - 8, oy - 8, cell * n + 16, cell * n + 16)
+        # Rounded white card backing
+        rad = 12.0
+        ctx.new_sub_path()
+        ctx.arc(ox + size - rad, oy + rad, rad, -math.pi / 2.0, 0)
+        ctx.arc(ox + size - rad, oy + size - rad, rad, 0, math.pi / 2.0)
+        ctx.arc(ox + rad, oy + size - rad, rad, math.pi / 2.0, math.pi)
+        ctx.arc(ox + rad, oy + rad, rad, math.pi, 3.0 * math.pi / 2.0)
+        ctx.close_path()
+        ctx.set_source_rgb(1.0, 1.0, 1.0)
         ctx.fill()
 
-        ctx.set_source_rgb(0.055, 0.067, 0.086)  # #0E1116
+        if not self.rows:
+            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            ctx.set_font_size(11.5)
+            msg = "Generating QR..."
+            ext = ctx.text_extents(msg)
+            ctx.set_source_rgb(0.25, 0.30, 0.38)
+            ctx.move_to(ox + (size - ext.width) / 2.0, oy + size / 2.0 + 4.0)
+            ctx.show_text(msg)
+            return
+
+        n = len(self.rows)
+        quiet = 3
+        cell = size / (n + quiet * 2)
+        ctx.set_source_rgb(0.05, 0.07, 0.10)
         for r, row in enumerate(self.rows):
             for c, ch in enumerate(row):
                 if ch == "1":
-                    ctx.rectangle(ox + c * cell, oy + r * cell, cell + 0.3, cell + 0.3)
+                    x = ox + (c + quiet) * cell
+                    y = oy + (r + quiet) * cell
+                    ctx.rectangle(x, y, cell + 0.35, cell + 0.35)
         ctx.fill()
 
 
 class PhoneBridgeWindow(Adw.ApplicationWindow):
-    def __init__(self, app: Adw.Application):
+    def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="PhoneBridge")
-        self.set_default_size(860, 620)
-        self.devices: list[dict] = []
+        self.set_default_size(980, 620)
+        self.add_css_class("pb-root")
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        header = Adw.HeaderBar()
-        self.stack = Adw.ViewStack()
-        switcher = Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE)
-        header.set_title_widget(switcher)
+        self.hostname = socket.gethostname() or "linux"
+        self.devices: list[dict[str, Any]] = []
+        self.selected_ep: str | None = None
+        self.qr_rows: list[str] = []
+        self._notif_fingerprint: list[tuple[Any, ...]] = []
+        self._activity_fingerprint: list[tuple[Any, ...]] = []
+        self._transfer_fingerprint: list[tuple[Any, ...]] = []
+        self._updating_switches = False
+        self._toast_timer: int = 0
 
-        self.status_pill = Gtk.Label(label="...")
-        self.status_pill.add_css_class("pb-accent")
-        header.pack_end(self.status_pill)
-        root.append(header)
+        overlay = Gtk.Overlay()
+        self.set_content(overlay)
 
-        self.feedback_label = Gtk.Label(label="", xalign=0)
-        self.feedback_label.add_css_class("pb-accent")
-        self.feedback_label.set_margin_start(16)
-        self.feedback_label.set_margin_top(6)
-        root.append(self.feedback_label)
+        root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        overlay.set_child(root_box)
 
-        self._build_overview_page()
-        self._build_media_notifs_page()
-        self._build_files_page()
-        self._build_devices_page()
+        self.toast_label = Gtk.Label()
+        self.toast_label.add_css_class("pb-toast")
+        self.toast_label.set_halign(Gtk.Align.END)
+        self.toast_label.set_valign(Gtk.Align.END)
+        self.toast_label.set_margin_end(20)
+        self.toast_label.set_margin_bottom(20)
+        self.toast_label.set_visible(False)
+        overlay.add_overlay(self.toast_label)
 
+        # Left sidebar
+        sidebar = self._build_sidebar()
+        root_box.append(sidebar)
+
+        # Main stack
+        self.stack = Gtk.Stack()
+        self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
-        root.append(self.stack)
-        self.set_content(root)
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(120)
+        root_box.append(self.stack)
 
-        self._refresh_all()
-        GLib.timeout_add_seconds(3, self._periodic_refresh)
+        self.stack.add_named(self._build_overview_page(), "overview")
+        self.stack.add_named(self._build_activity_page(), "activity")
+        self.stack.add_named(self._build_files_page(), "files")
+        self.stack.add_named(self._build_devices_page(), "devices")
 
-    def _run_async(self, fn, on_ok):
-        def worker():
+        self._switch_page("overview")
+        self.refresh_all()
+        GLib.timeout_add(2500, self._on_tick)
+
+    # ------------------------------------------------------------------ Sidebar
+
+    def _build_sidebar(self) -> Gtk.Box:
+        sb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sb.add_css_class("pb-sidebar")
+        sb.set_size_request(214, -1)
+        sb.set_margin_top(0)
+        sb.set_margin_bottom(0)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_margin_top(20)
+        brand.set_margin_bottom(18)
+        brand.set_margin_start(16)
+        brand.set_margin_end(16)
+
+        badge = Gtk.Box()
+        badge.add_css_class("pb-logo-badge")
+        badge.set_size_request(28, 28)
+        brand.append(badge)
+
+        title = Gtk.Label(label="PhoneBridge")
+        title.add_css_class("pb-brand-title")
+        brand.append(title)
+        sb.append(brand)
+
+        self.nav_buttons: dict[str, Gtk.Button] = {}
+        nav_items = [
+            ("overview", "go-home-symbolic", "Overview"),
+            ("activity", "alarm-symbolic", "Activity"),
+            ("files", "folder-symbolic", "Files"),
+            ("devices", "phone-symbolic", "Devices"),
+        ]
+        for key, icon_name, label in nav_items:
+            btn = Gtk.Button()
+            btn.add_css_class("pb-nav-btn")
+            btn.set_margin_start(10)
+            btn.set_margin_end(10)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.append(Gtk.Image.new_from_icon_name(icon_name))
+            lbl = Gtk.Label(label=label, xalign=0)
+            row.append(lbl)
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, k=key: self._switch_page(k))
+            self.nav_buttons[key] = btn
+            sb.append(btn)
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        sb.append(spacer)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        footer.set_margin_start(16)
+        footer.set_margin_end(16)
+        footer.set_margin_bottom(16)
+
+        self.sidebar_host_lbl = Gtk.Label(label=f"This PC · {self.hostname}", xalign=0)
+        self.sidebar_host_lbl.add_css_class("pb-sidebar-footer")
+        self.sidebar_count_lbl = Gtk.Label(label="0 phones connected", xalign=0)
+        self.sidebar_count_lbl.add_css_class("pb-sidebar-footer")
+        footer.append(self.sidebar_host_lbl)
+        footer.append(self.sidebar_count_lbl)
+        sb.append(footer)
+        return sb
+
+    def _switch_page(self, name: str) -> None:
+        self.stack.set_visible_child_name(name)
+        for key, btn in self.nav_buttons.items():
+            if key == name:
+                btn.add_css_class("pb-nav-active")
+            else:
+                btn.remove_css_class("pb-nav-active")
+        if name == "devices" and not self.qr_rows:
+            self._generate_qr()
+
+    # ------------------------------------------------------------ Header helper
+
+    def _make_status_pill(self) -> Gtk.Label:
+        pill = Gtk.Label(label="● Offline")
+        pill.add_css_class("pb-pill-off")
+        pill.set_valign(Gtk.Align.CENTER)
+        return pill
+
+    # ------------------------------------------------------------- Overview Page
+
+    def _build_overview_page(self) -> Gtk.ScrolledWindow:
+        page, inner = self._page_container()
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Overview", xalign=0)
+        title.add_css_class("pb-page-title")
+        title.set_hexpand(True)
+        hdr.append(title)
+
+        pair_btn = Gtk.Button(label="+ Pair new phone")
+        pair_btn.add_css_class("pb-btn")
+        pair_btn.connect("clicked", self._on_open_pairing)
+        hdr.append(pair_btn)
+
+        self.ov_status_pill = self._make_status_pill()
+        hdr.append(self.ov_status_pill)
+        inner.append(hdr)
+
+        # Hero card
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        hero.add_css_class("pb-card")
+        hero.add_css_class("pb-pad-hero")
+
+        self.battery_ring = BatteryRingWidget()
+        hero.append(self.battery_ring)
+
+        hero_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        hero_right.set_hexpand(True)
+        hero_right.set_valign(Gtk.Align.CENTER)
+
+        self.ov_dev_name = Gtk.Label(label="No paired phone", xalign=0)
+        self.ov_dev_name.add_css_class("pb-title-md")
+        hero_right.append(self.ov_dev_name)
+
+        self.ov_dev_sub = Gtk.Label(label="Click '+ Pair new phone' to connect", xalign=0)
+        self.ov_dev_sub.add_css_class("pb-muted")
+        hero_right.append(self.ov_dev_sub)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        btn_row.set_margin_top(6)
+
+        ping_btn = Gtk.Button(label="Ping")
+        ping_btn.add_css_class("pb-btn")
+        ping_btn.connect("clicked", lambda _b: self._do_ping())
+
+        find_btn = Gtk.Button(label="Find my phone")
+        find_btn.add_css_class("pb-btn-accent")
+        find_btn.connect("clicked", lambda _b: self._do_find(True))
+
+        stop_btn = Gtk.Button(label="Stop ring")
+        stop_btn.add_css_class("pb-btn")
+        stop_btn.connect("clicked", lambda _b: self._do_find(False))
+
+        btn_row.append(ping_btn)
+        btn_row.append(find_btn)
+        btn_row.append(stop_btn)
+        hero_right.append(btn_row)
+        hero.append(hero_right)
+        inner.append(hero)
+
+        # 3-card metrics row
+        metrics_grid = Gtk.Grid(column_homogeneous=True, column_spacing=14)
+
+        # Latency card
+        lat_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        lat_card.add_css_class("pb-card")
+        lat_card.add_css_class("pb-pad-metric")
+        l_lbl = Gtk.Label(label="LATENCY", xalign=0)
+        l_lbl.add_css_class("pb-micro-label")
+        self.ov_latency_val = Gtk.Label(label="— ms", xalign=0)
+        self.ov_latency_val.add_css_class("pb-metric-value")
+        l_sub = Gtk.Label(label="Round trip", xalign=0)
+        l_sub.add_css_class("pb-muted")
+        lat_card.append(l_lbl)
+        lat_card.append(self.ov_latency_val)
+        lat_card.append(l_sub)
+        metrics_grid.attach(lat_card, 0, 0, 1, 1)
+
+        # Route card
+        rte_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        rte_card.add_css_class("pb-card")
+        rte_card.add_css_class("pb-pad-metric")
+        r_lbl = Gtk.Label(label="ROUTE", xalign=0)
+        r_lbl.add_css_class("pb-micro-label")
+        self.ov_route_val = Gtk.Label(label="Offline", xalign=0)
+        self.ov_route_val.add_css_class("pb-metric-value")
+        self.ov_route_sub = Gtk.Label(label="Waiting for peer", xalign=0)
+        self.ov_route_sub.add_css_class("pb-muted")
+        rte_card.append(r_lbl)
+        rte_card.append(self.ov_route_val)
+        rte_card.append(self.ov_route_sub)
+        metrics_grid.attach(rte_card, 1, 0, 1, 1)
+
+        # Endpoint ID card
+        ep_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        ep_card.add_css_class("pb-card")
+        ep_card.add_css_class("pb-pad-metric")
+        e_lbl = Gtk.Label(label="ENDPOINT ID", xalign=0)
+        e_lbl.add_css_class("pb-micro-label")
+        self.ov_ep_val = Gtk.Label(label="—", xalign=0)
+        self.ov_ep_val.add_css_class("pb-endpoint-value")
+        self.copy_ep_btn = Gtk.Button(label="Copy full ID")
+        self.copy_ep_btn.add_css_class("pb-btn")
+        self.copy_ep_btn.set_halign(Gtk.Align.START)
+        self.copy_ep_btn.connect("clicked", self._on_copy_endpoint_id)
+        ep_card.append(e_lbl)
+        ep_card.append(self.ov_ep_val)
+        ep_card.append(self.copy_ep_btn)
+        metrics_grid.attach(ep_card, 2, 0, 1, 1)
+
+        inner.append(metrics_grid)
+
+        # Recent activity card
+        act_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        act_card.add_css_class("pb-card")
+        act_card.add_css_class("pb-pad-card")
+        act_card.set_vexpand(True)
+
+        act_hdr = Gtk.Label(label="RECENT ACTIVITY", xalign=0)
+        act_hdr.add_css_class("pb-micro-label")
+        act_card.append(act_hdr)
+
+        self.activity_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        act_card.append(self.activity_list_box)
+        inner.append(act_card)
+
+        return page
+
+    # ------------------------------------------------------------- Activity Page
+
+    def _build_activity_page(self) -> Gtk.ScrolledWindow:
+        page, inner = self._page_container()
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Activity", xalign=0)
+        title.add_css_class("pb-page-title")
+        title.set_hexpand(True)
+        hdr.append(title)
+        self.act_status_pill = self._make_status_pill()
+        hdr.append(self.act_status_pill)
+        inner.append(hdr)
+
+        # Phone Media card
+        media_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        media_card.add_css_class("pb-card")
+        media_card.add_css_class("pb-pad-media")
+
+        art_box = Gtk.Box()
+        art_box.add_css_class("pb-art-box")
+        art_box.set_size_request(64, 64)
+        art_icon = Gtk.Image.new_from_icon_name("audio-x-generic-symbolic")
+        art_icon.set_pixel_size(24)
+        art_icon.set_halign(Gtk.Align.CENTER)
+        art_icon.set_valign(Gtk.Align.CENTER)
+        art_icon.set_hexpand(True)
+        art_box.append(art_icon)
+        media_card.append(art_box)
+
+        media_mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        media_mid.set_hexpand(True)
+        media_mid.set_valign(Gtk.Align.CENTER)
+
+        m_lbl = Gtk.Label(label="PHONE MEDIA", xalign=0)
+        m_lbl.add_css_class("pb-micro-label")
+        self.media_title_lbl = Gtk.Label(label="Nothing playing on phone", xalign=0)
+        self.media_title_lbl.add_css_class("pb-title-sm")
+        self.media_artist_lbl = Gtk.Label(label="Start media playback on your phone", xalign=0)
+        self.media_artist_lbl.add_css_class("pb-muted")
+        self.media_progress = Gtk.ProgressBar()
+        self.media_progress.add_css_class("pb-progress")
+        self.media_progress.set_margin_top(6)
+
+        media_mid.append(m_lbl)
+        media_mid.append(self.media_title_lbl)
+        media_mid.append(self.media_artist_lbl)
+        media_mid.append(self.media_progress)
+        media_card.append(media_mid)
+
+        media_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        media_btns.set_valign(Gtk.Align.CENTER)
+
+        prev_btn = Gtk.Button(label="Prev")
+        prev_btn.add_css_class("pb-btn")
+        prev_btn.connect("clicked", lambda _b: self._do_media("previous"))
+
+        self.media_play_btn = Gtk.Button(label="Pause")
+        self.media_play_btn.add_css_class("pb-btn-accent")
+        self.media_play_btn.connect("clicked", lambda _b: self._do_media("play_pause"))
+
+        next_btn = Gtk.Button(label="Next")
+        next_btn.add_css_class("pb-btn")
+        next_btn.connect("clicked", lambda _b: self._do_media("next"))
+
+        stop_btn = Gtk.Button(label="Stop")
+        stop_btn.add_css_class("pb-btn")
+        stop_btn.connect("clicked", lambda _b: self._do_media("stop"))
+
+        for b in (prev_btn, self.media_play_btn, next_btn, stop_btn):
+            media_btns.append(b)
+        media_card.append(media_btns)
+        inner.append(media_card)
+
+        # Phone notifications section header + Clear all
+        notif_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        notif_hdr.set_margin_top(6)
+        n_lbl = Gtk.Label(label="PHONE NOTIFICATIONS", xalign=0)
+        n_lbl.add_css_class("pb-micro-label")
+        n_lbl.set_hexpand(True)
+        notif_hdr.append(n_lbl)
+
+        clear_btn = Gtk.Button(label="Clear all")
+        clear_btn.add_css_class("pb-btn")
+        clear_btn.connect("clicked", self._on_clear_notifications)
+        notif_hdr.append(clear_btn)
+        inner.append(notif_hdr)
+
+        # Grouped notifications card
+        self.notif_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.notif_card.add_css_class("pb-card")
+        self.notif_card.set_vexpand(True)
+        inner.append(self.notif_card)
+
+        return page
+
+    # --------------------------------------------------------------- Files Page
+
+    def _build_files_page(self) -> Gtk.ScrolledWindow:
+        page, inner = self._page_container()
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Files", xalign=0)
+        title.add_css_class("pb-page-title")
+        title.set_hexpand(True)
+        hdr.append(title)
+        self.files_status_pill = self._make_status_pill()
+        hdr.append(self.files_status_pill)
+        inner.append(hdr)
+
+        # Conditional amber warning banner when file_transfer is off
+        self.files_warn_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.files_warn_banner.add_css_class("pb-banner-warn")
+        self.files_warn_banner.add_css_class("pb-pad-banner")
+        warn_lbl = Gtk.Label(label="File transfer is off for this phone.", xalign=0)
+        warn_lbl.set_hexpand(True)
+        enable_btn = Gtk.Button(label="Enable")
+        enable_btn.add_css_class("pb-btn")
+        enable_btn.connect("clicked", self._on_enable_file_transfer)
+        self.files_warn_banner.append(warn_lbl)
+        self.files_warn_banner.append(enable_btn)
+        self.files_warn_banner.set_visible(False)
+        inner.append(self.files_warn_banner)
+
+        # Drag-and-drop dropzone
+        self.dropzone = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.dropzone.add_css_class("pb-dropzone")
+        self.dropzone.add_css_class("pb-pad-drop")
+
+        self.drop_title_lbl = Gtk.Label(label="Drop files to send to phone", xalign=0.5)
+        self.drop_title_lbl.add_css_class("pb-title-sm")
+        drop_sub = Gtk.Label(label="or pick them from your computer", xalign=0.5)
+        drop_sub.add_css_class("pb-muted")
+        choose_btn = Gtk.Button(label="Choose files")
+        choose_btn.add_css_class("pb-btn-accent")
+        choose_btn.set_halign(Gtk.Align.CENTER)
+        choose_btn.set_margin_top(8)
+        choose_btn.connect("clicked", self._on_choose_files)
+
+        self.dropzone.append(self.drop_title_lbl)
+        self.dropzone.append(drop_sub)
+        self.dropzone.append(choose_btn)
+
+        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop_target.connect("enter", self._on_drag_enter)
+        drop_target.connect("leave", self._on_drag_leave)
+        drop_target.connect("drop", self._on_drop_files)
+        self.dropzone.add_controller(drop_target)
+        inner.append(self.dropzone)
+
+        # RECEIVED FILES GO TO card
+        recv_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        recv_card.add_css_class("pb-card")
+        recv_card.add_css_class("pb-pad-recv")
+
+        recv_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        recv_left.set_hexpand(True)
+        r_hdr = Gtk.Label(label="RECEIVED FILES GO TO", xalign=0)
+        r_hdr.add_css_class("pb-micro-label")
+        dl = downloads_dir()
+        display_dl = str(dl).replace(str(pathlib.Path.home()), "~", 1)
+        r_path = Gtk.Label(label=display_dl, xalign=0)
+        r_path.add_css_class("pb-mono")
+        recv_left.append(r_hdr)
+        recv_left.append(r_path)
+        recv_card.append(recv_left)
+
+        blake_pill = Gtk.Label(label="BLAKE3 verified")
+        blake_pill.add_css_class("pb-pill-ok")
+        blake_pill.set_valign(Gtk.Align.CENTER)
+        recv_card.append(blake_pill)
+
+        open_btn = Gtk.Button(label="Open folder")
+        open_btn.add_css_class("pb-btn")
+        open_btn.set_valign(Gtk.Align.CENTER)
+        open_btn.connect("clicked", self._on_open_folder)
+        recv_card.append(open_btn)
+        inner.append(recv_card)
+
+        # TRANSFERS section
+        tx_hdr = Gtk.Label(label="TRANSFERS", xalign=0)
+        tx_hdr.add_css_class("pb-micro-label")
+        tx_hdr.set_margin_top(6)
+        inner.append(tx_hdr)
+
+        self.transfers_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self.transfers_card.add_css_class("pb-card")
+        self.transfers_card.add_css_class("pb-pad-card")
+        self.transfers_card.set_vexpand(True)
+        inner.append(self.transfers_card)
+
+        return page
+
+    # ------------------------------------------------------------- Devices Page
+
+    def _build_devices_page(self) -> Gtk.ScrolledWindow:
+        page, inner = self._page_container()
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Devices", xalign=0)
+        title.add_css_class("pb-page-title")
+        title.set_hexpand(True)
+        hdr.append(title)
+
+        pair_btn = Gtk.Button(label="+ Pair new phone")
+        pair_btn.add_css_class("pb-btn-accent")
+        pair_btn.connect("clicked", lambda _b: self._generate_qr())
+        hdr.append(pair_btn)
+        inner.append(hdr)
+
+        cols = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        cols.set_vexpand(True)
+
+        # Left column (~60%)
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        left_col.set_hexpand(True)
+
+        # Device header card
+        dev_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        dev_card.add_css_class("pb-card")
+        dev_card.add_css_class("pb-pad-recv")
+
+        dev_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        dev_info.set_hexpand(True)
+        self.dev_card_name = Gtk.Label(label="No paired phone", xalign=0)
+        self.dev_card_name.add_css_class("pb-title-md")
+        self.dev_card_ep = Gtk.Label(label="—", xalign=0)
+        self.dev_card_ep.add_css_class("pb-muted")
+        dev_info.append(self.dev_card_name)
+        dev_info.append(self.dev_card_ep)
+        dev_card.append(dev_info)
+
+        d_ping = Gtk.Button(label="Ping")
+        d_ping.add_css_class("pb-btn")
+        d_ping.set_valign(Gtk.Align.CENTER)
+        d_ping.connect("clicked", lambda _b: self._do_ping())
+
+        d_revoke = Gtk.Button(label="Revoke")
+        d_revoke.add_css_class("pb-btn-danger")
+        d_revoke.set_valign(Gtk.Align.CENTER)
+        d_revoke.connect("clicked", self._on_revoke_clicked)
+
+        dev_card.append(d_ping)
+        dev_card.append(d_revoke)
+        left_col.append(dev_card)
+
+        # Capabilities card
+        caps_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        caps_card.add_css_class("pb-card")
+
+        cap_specs = [
+            ("file_transfer", "File transfer", "Send and receive files"),
+            ("notifications", "Notifications", "Mirror phone alerts here"),
+            ("media_control", "Media control", "Play, pause and skip"),
+            ("find_phone", "Find my phone", "Ring it from this PC"),
+            ("battery", "Battery updates", "Show level and charging"),
+        ]
+        self.cap_switches: dict[str, Gtk.Switch] = {}
+        for idx, (key, title_txt, sub_txt) in enumerate(cap_specs):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            row.add_css_class("pb-pad-row")
+            if idx > 0:
+                row.add_css_class("pb-row-divider")
+
+            txt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            txt_box.set_hexpand(True)
+            t_lbl = Gtk.Label(label=title_txt, xalign=0)
+            t_lbl.add_css_class("pb-title-sm")
+            s_lbl = Gtk.Label(label=sub_txt, xalign=0)
+            s_lbl.add_css_class("pb-muted")
+            txt_box.append(t_lbl)
+            txt_box.append(s_lbl)
+            row.append(txt_box)
+
+            sw = Gtk.Switch()
+            sw.add_css_class("pb-switch")
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.connect("notify::active", lambda w, _p, k=key: self._on_cap_toggled(k, w.get_active()))
+            self.cap_switches[key] = sw
+            row.append(sw)
+            caps_card.append(row)
+
+        left_col.append(caps_card)
+        cols.append(left_col)
+
+        # Right column: PAIR A NEW PHONE
+        qr_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        qr_card.add_css_class("pb-card")
+        qr_card.add_css_class("pb-pad-card")
+        qr_card.set_size_request(290, -1)
+
+        q_hdr = Gtk.Label(label="PAIR A NEW PHONE", xalign=0.5)
+        q_hdr.add_css_class("pb-micro-label")
+        qr_card.append(q_hdr)
+
+        self.qr_area = QrDrawingArea()
+        self.qr_area.set_valign(Gtk.Align.CENTER)
+        qr_card.append(self.qr_area)
+
+        self.qr_caption = Gtk.Label(
+            label="Scan this code with the\nPhoneBridge app on your phone.",
+            xalign=0.5,
+        )
+        self.qr_caption.add_css_class("pb-muted")
+        self.qr_caption.set_justify(Gtk.Justification.CENTER)
+        qr_card.append(self.qr_caption)
+
+        cols.append(qr_card)
+        inner.append(cols)
+        return page
+
+    # ------------------------------------------------------------ UI Helpers
+
+    def _page_container(self) -> tuple[Gtk.ScrolledWindow, Gtk.Box]:
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_hexpand(True)
+        sw.set_vexpand(True)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(24)
+        box.set_margin_bottom(24)
+        box.set_margin_start(28)
+        box.set_margin_end(28)
+        sw.set_child(box)
+        return sw, box
+
+    def _clear_box(self, box: Gtk.Box) -> None:
+        child = box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            box.remove(child)
+            child = nxt
+
+    def _show_toast(self, msg: str) -> None:
+        self.toast_label.set_label(msg)
+        self.toast_label.set_visible(True)
+        if self._toast_timer:
+            GLib.source_remove(self._toast_timer)
+        self._toast_timer = GLib.timeout_add(2800, self._hide_toast)
+
+    def _hide_toast(self) -> bool:
+        self.toast_label.set_visible(False)
+        self._toast_timer = 0
+        return False
+
+    # -------------------------------------------------------------- Async IPC
+
+    def _run_ipc(self, payload: dict[str, Any], on_done: Callable[[dict[str, Any]], None]) -> None:
+        def worker() -> None:
             try:
-                res = fn()
-                GLib.idle_add(on_ok, res, None)
+                res = ipc_call(payload)
             except Exception as exc:
-                GLib.idle_add(on_ok, None, str(exc))
+                res = {"type": "error", "message": str(exc)}
+            GLib.idle_add(lambda: on_done(res) and False)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _set_feedback(self, msg: str) -> None:
-        self.feedback_label.set_text(msg)
-
-    def _build_overview_page(self) -> None:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(16)
-        box.set_margin_bottom(16)
-        box.set_margin_start(16)
-        box.set_margin_end(16)
-
-        status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        status_card.add_css_class("pb-card")
-        self.host_label = Gtk.Label(label="Daemon: connecting...", xalign=0)
-        self.endpoint_label = Gtk.Label(label="", xalign=0, selectable=True)
-        self.endpoint_label.add_css_class("pb-muted")
-        self.battery_label = Gtk.Label(label="Phone Battery: --", xalign=0)
-        status_card.append(self.host_label)
-        status_card.append(self.endpoint_label)
-        status_card.append(self.battery_label)
-        box.append(status_card)
-
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_pair = Gtk.Button(label="Pair New Phone (QR)")
-        btn_pair.add_css_class("pb-primary")
-        btn_pair.connect("clicked", lambda *_: self._start_pair())
-
-        btn_ping = Gtk.Button(label="Ping Phone")
-        btn_ping.add_css_class("pb-outline")
-        btn_ping.connect("clicked", lambda *_: self._ping_default())
-
-        btn_ring = Gtk.Button(label="Find My Phone")
-        btn_ring.add_css_class("pb-outline")
-        btn_ring.connect("clicked", lambda *_: self._find_phone(True))
-
-        btn_stop_ring = Gtk.Button(label="Stop Ring")
-        btn_stop_ring.add_css_class("pb-outline")
-        btn_stop_ring.connect("clicked", lambda *_: self._find_phone(False))
-
-        for b in (btn_pair, btn_ping, btn_ring, btn_stop_ring):
-            actions.append(b)
-        box.append(actions)
-
-        self.qr_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.qr_card.add_css_class("pb-card")
-        self.qr_card.set_visible(False)
-        self.qr_area = QrDrawingArea()
-        self.qr_json_label = Gtk.Label(label="", selectable=True, wrap=True)
-        self.qr_json_label.add_css_class("pb-muted")
-        self.qr_card.append(Gtk.Label(label="Scan with PhoneBridge Android app (valid 2 minutes):", xalign=0))
-        self.qr_card.append(self.qr_area)
-        self.qr_card.append(self.qr_json_label)
-        box.append(self.qr_card)
-
-        self.stack.add_titled(box, "overview", "Overview")
-
-    def _build_media_notifs_page(self) -> None:
-        scroll = Gtk.ScrolledWindow()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(16)
-        box.set_margin_bottom(16)
-        box.set_margin_start(16)
-        box.set_margin_end(16)
-
-        media_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        media_card.add_css_class("pb-card")
-        title = Gtk.Label(label="Phone Media", xalign=0)
-        title.add_css_class("pb-accent")
-        self.media_label = Gtk.Label(label="No active phone media", xalign=0, wrap=True)
-        media_card.append(title)
-        media_card.append(self.media_label)
-
-        m_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        for cmd, label in (("previous", "Prev"), ("play_pause", "Play / Pause"), ("next", "Next"), ("stop", "Stop")):
-            btn = Gtk.Button(label=label)
-            btn.add_css_class("pb-primary" if cmd == "play_pause" else "pb-outline")
-            btn.connect("clicked", lambda _b, c=cmd: self._send_media(c))
-            m_btns.append(btn)
-        media_card.append(m_btns)
-        box.append(media_card)
-
-        notif_hdr = Gtk.Label(label="Recent Phone Notifications", xalign=0)
-        notif_hdr.add_css_class("pb-accent")
-        box.append(notif_hdr)
-        self.notif_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.append(self.notif_box)
-
-        scroll.set_child(box)
-        self.stack.add_titled(scroll, "activity", "Notifications & Media")
-
-    def _build_files_page(self) -> None:
-        scroll = Gtk.ScrolledWindow()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(16)
-        box.set_margin_bottom(16)
-        box.set_margin_start(16)
-        box.set_margin_end(16)
-
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        btn_send = Gtk.Button(label="Choose File to Send")
-        btn_send.add_css_class("pb-primary")
-        btn_send.connect("clicked", lambda *_: self._pick_and_send_file())
-        hint = Gtk.Label(label="Incoming files save to ~/Downloads/PhoneBridge (BLAKE3 verified)", xalign=0)
-        hint.add_css_class("pb-muted")
-        top.append(btn_send)
-        top.append(hint)
-        box.append(top)
-
-        self.transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.append(self.transfers_box)
-
-        scroll.set_child(box)
-        self.stack.add_titled(scroll, "files", "Files")
-
-    def _build_devices_page(self) -> None:
-        scroll = Gtk.ScrolledWindow()
-        self.devices_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.devices_box.set_margin_top(16)
-        self.devices_box.set_margin_bottom(16)
-        self.devices_box.set_margin_start(16)
-        self.devices_box.set_margin_end(16)
-        scroll.set_child(self.devices_box)
-        self.stack.add_titled(scroll, "devices", "Devices & Caps")
-
-    def _periodic_refresh(self) -> bool:
-        self._refresh_all()
+    def _on_tick(self) -> bool:
+        self.refresh_all()
         return True
 
-    def _refresh_all(self) -> None:
-        def work():
-            st = ipc_call({"cmd": "status"})
-            devs = ipc_call({"cmd": "list_devices"})
-            tr = ipc_call({"cmd": "list_transfers"})
-            notifs = ipc_call({"cmd": "list_notifications"})
-            media = ipc_call({"cmd": "media_status", "endpoint_id": None})
-            return (st, devs, tr, notifs, media)
-
-        def done(res, err):
-            if err or not res:
-                self.status_pill.set_text("DAEMON OFFLINE")
-                self.host_label.set_text(f"phoned unreachable: {err}")
-                return
-            st, devs, tr, notifs, media = res
-            self.status_pill.set_text(f"{st.get('connected_count', 0)} CONNECTED")
-            self.host_label.set_text(f"Host: {st.get('device_name', '')}")
-            self.endpoint_label.set_text(f"Endpoint: {st.get('endpoint_id', '')}")
-            self.devices = devs.get("devices", [])
-
-            active = [d for d in self.devices if not d.get("revoked")]
-            if active and active[0].get("battery"):
-                b = active[0]["battery"]
-                chg = " (Charging)" if b.get("charging") else ""
-                self.battery_label.set_text(f"{active[0]['name']} Battery: {b['level']}%{chg}")
-            elif active:
-                self.battery_label.set_text(f"{active[0]['name']} Battery: waiting for update")
-            else:
-                self.battery_label.set_text("No paired device")
-
-            self._render_media(media)
-            self._render_notifications(notifs.get("notifications", []))
-            self._render_transfers(tr.get("transfers", []))
-            self._render_devices(self.devices)
-
-        self._run_async(work, done)
-
-    def _render_media(self, media: dict) -> None:
-        pm = media.get("phone")
-        if pm:
-            state = "Playing" if pm.get("playing") else "Paused"
-            self.media_label.set_text(f"{pm.get('title') or 'Untitled'} — {pm.get('artist', '')} [{pm.get('player_name', '')}] ({state})")
-        else:
-            self.media_label.set_text("No active phone media")
-
-    def _render_notifications(self, items: list[dict]) -> None:
-        _clear_box(self.notif_box)
-        if not items:
-            lbl = Gtk.Label(label="No mirrored notifications yet.", xalign=0)
-            lbl.add_css_class("pb-muted")
-            self.notif_box.append(lbl)
-            return
-        for n in items[:15]:
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            card.add_css_class("pb-card")
-            card.append(Gtk.Label(label=f"[{n['app_name']}] {n['title']}", xalign=0, wrap=True))
-            body = Gtk.Label(label=n["text"], xalign=0, wrap=True)
-            body.add_css_class("pb-muted")
-            card.append(body)
-
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            if n.get("can_reply"):
-                entry = Gtk.Entry(placeholder_text="Inline reply...")
-                entry.set_hexpand(True)
-                btn_reply = Gtk.Button(label="Send Reply")
-                btn_reply.add_css_class("pb-primary")
-                btn_reply.connect(
-                    "clicked",
-                    lambda _b, ep=n["endpoint_id"], nid=n["notif_id"], e=entry: self._reply_notif(ep, nid, e),
+    def refresh_all(self) -> None:
+        def worker() -> None:
+            try:
+                devs_res = ipc_call({"cmd": "list_devices"})
+                notif_res = ipc_call({"cmd": "list_notifications"})
+                tx_res = ipc_call({"cmd": "list_transfers"})
+                act_res = ipc_call({"cmd": "list_activity"})
+                media_res = ipc_call({"cmd": "media_status", "endpoint_id": self.selected_ep})
+                GLib.idle_add(
+                    lambda: self._apply_snapshot(devs_res, notif_res, tx_res, act_res, media_res)
+                    and False
                 )
-                row.append(entry)
-                row.append(btn_reply)
-            btn_dismiss = Gtk.Button(label="Dismiss")
-            btn_dismiss.add_css_class("pb-outline")
-            btn_dismiss.connect(
-                "clicked",
-                lambda _b, ep=n["endpoint_id"], nid=n["notif_id"]: self._dismiss_notif(ep, nid),
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _active_device(self) -> dict[str, Any] | None:
+        active = [d for d in self.devices if not d.get("revoked")]
+        if not active:
+            return None
+        for d in active:
+            if d["endpoint_id"] == self.selected_ep:
+                return d
+        self.selected_ep = active[0]["endpoint_id"]
+        return active[0]
+
+    def _apply_snapshot(
+        self,
+        devs_res: dict[str, Any],
+        notif_res: dict[str, Any],
+        tx_res: dict[str, Any],
+        act_res: dict[str, Any],
+        media_res: dict[str, Any],
+    ) -> None:
+        if devs_res.get("type") == "devices":
+            self.devices = devs_res.get("devices", [])
+        active_list = [d for d in self.devices if not d.get("revoked")]
+        connected_count = sum(1 for d in active_list if d.get("connected"))
+        noun = "phone" if connected_count == 1 else "phones"
+        self.sidebar_count_lbl.set_label(f"{connected_count} {noun} connected")
+
+        dev = self._active_device()
+        self._update_status_pills(dev)
+        self._update_overview(dev, act_res.get("items", []))
+        self._update_media(media_res)
+        self._update_notifications(notif_res.get("notifications", []))
+        self._update_files(dev, tx_res.get("transfers", []))
+        self._update_devices_page(dev)
+
+    def _update_status_pills(self, dev: dict[str, Any] | None) -> None:
+        if dev and dev.get("connected"):
+            rtt = dev.get("last_rtt_ms")
+            route_word = "Iroh direct" if dev.get("link_kind") == "IrohDirect" else "Iroh relay"
+            rtt_part = f" · {rtt} ms" if rtt is not None else ""
+            long_txt = f"● Connected · {route_word}{rtt_part}"
+            short_txt = f"● Connected{rtt_part}"
+            for pill, txt in (
+                (self.ov_status_pill, long_txt),
+                (self.act_status_pill, short_txt),
+                (self.files_status_pill, short_txt),
+            ):
+                pill.set_label(txt)
+                pill.remove_css_class("pb-pill-off")
+                pill.add_css_class("pb-pill-ok")
+        else:
+            txt = "● Offline" if dev else "● Not paired"
+            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill):
+                pill.set_label(txt)
+                pill.remove_css_class("pb-pill-ok")
+                pill.add_css_class("pb-pill-off")
+
+    def _update_overview(self, dev: dict[str, Any] | None, activities: list[dict[str, Any]]) -> None:
+        if dev:
+            batt = dev.get("battery")
+            self.battery_ring.update_state(
+                batt["level"] if batt else None,
+                bool(batt["charging"]) if batt else False,
             )
-            row.append(btn_dismiss)
-            card.append(row)
-            self.notif_box.append(card)
+            self.ov_dev_name.set_label(dev.get("name", "Phone"))
+            seen = format_last_seen(dev.get("last_seen_unix_ms"), bool(dev.get("connected")))
+            self.ov_dev_sub.set_label(f"Paired with {self.hostname} · last seen {seen}")
+            rtt = dev.get("last_rtt_ms")
+            self.ov_latency_val.set_label(f"{rtt} ms" if rtt is not None else "— ms")
+            r_title, r_sub = format_route(dev.get("link_kind"), bool(dev.get("connected")))
+            self.ov_route_val.set_label(r_title)
+            self.ov_route_sub.set_label(r_sub)
+            self.ov_ep_val.set_label(short_id(dev["endpoint_id"]))
+        else:
+            self.battery_ring.update_state(None, False)
+            self.ov_dev_name.set_label("No paired phone")
+            self.ov_dev_sub.set_label("Click '+ Pair new phone' to connect")
+            self.ov_latency_val.set_label("— ms")
+            self.ov_route_val.set_label("Offline")
+            self.ov_route_sub.set_label("Waiting for peer")
+            self.ov_ep_val.set_label("—")
 
-    def _render_transfers(self, items: list[dict]) -> None:
-        _clear_box(self.transfers_box)
+        fp = [(a.get("timestamp_ms"), a.get("summary")) for a in activities[:8]]
+        if fp == self._activity_fingerprint:
+            return
+        self._activity_fingerprint = fp
+        self._clear_box(self.activity_list_box)
+        if not activities:
+            empty = Gtk.Label(
+                label="Nothing yet. Pings, notifications and transfers will show up here.",
+                xalign=0,
+            )
+            empty.add_css_class("pb-muted")
+            self.activity_list_box.append(empty)
+            return
+
+        for idx, item in enumerate(activities[:8]):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            if idx > 0:
+                row.add_css_class("pb-row-divider")
+                row.set_margin_top(4)
+            lbl = Gtk.Label(label=item.get("summary", ""), xalign=0)
+            lbl.add_css_class("pb-title-sm")
+            lbl.set_hexpand(True)
+            age = Gtk.Label(label=format_age(item.get("timestamp_ms")))
+            age.add_css_class("pb-muted")
+            row.append(lbl)
+            row.append(age)
+            self.activity_list_box.append(row)
+
+    def _update_media(self, media_res: dict[str, Any]) -> None:
+        pm = media_res.get("phone")
+        if pm and pm.get("title"):
+            self.media_title_lbl.set_label(pm["title"])
+            self.media_artist_lbl.set_label(pm.get("artist") or pm.get("player_name", ""))
+            dur = pm.get("duration_ms") or 0
+            pos = pm.get("position_ms") or 0
+            frac = max(0.0, min(1.0, pos / dur)) if dur > 0 else (0.35 if pm.get("playing") else 0.0)
+            self.media_progress.set_fraction(frac)
+            self.media_play_btn.set_label("Pause" if pm.get("playing") else "Play")
+        else:
+            self.media_title_lbl.set_label("Nothing playing on phone")
+            self.media_artist_lbl.set_label("Start playback on your phone")
+            self.media_progress.set_fraction(0.0)
+            self.media_play_btn.set_label("Play")
+
+    def _update_notifications(self, items: list[dict[str, Any]]) -> None:
+        # Preserve inline reply text/focus if user is actively typing
+        focus_widget = self.get_focus()
+        if isinstance(focus_widget, Gtk.Entry) and focus_widget.is_ancestor(self.notif_card):
+            return
+
+        fp = [
+            (n.get("endpoint_id"), n.get("notif_id"), n.get("title"), n.get("text"), n.get("can_reply"))
+            for n in items[:25]
+        ]
+        if fp == self._notif_fingerprint:
+            return
+        self._notif_fingerprint = fp
+        self._clear_box(self.notif_card)
+
         if not items:
-            lbl = Gtk.Label(label="No transfers yet.", xalign=0)
-            lbl.add_css_class("pb-muted")
-            self.transfers_box.append(lbl)
+            empty = Gtk.Label(label="No active notifications from your phone.", xalign=0)
+            empty.add_css_class("pb-muted")
+            empty.set_margin_top(20)
+            empty.set_margin_bottom(20)
+            empty.set_margin_start(20)
+            empty.set_margin_end(20)
+            self.notif_card.append(empty)
             return
-        for t in items:
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            card.add_css_class("pb-card")
-            card.append(Gtk.Label(label=f"{t['direction'].upper()} • {t['file_name']} ({t['state']})", xalign=0))
-            total = max(1, t.get("total_bytes", 1))
-            frac = min(1.0, t.get("bytes_done", 0) / total)
-            bar = Gtk.ProgressBar(fraction=frac)
-            card.append(bar)
-            info = Gtk.Label(label=f"{t.get('bytes_done', 0)} / {t.get('total_bytes', 0)} bytes", xalign=0)
-            info.add_css_class("pb-muted")
-            card.append(info)
-            if t.get("error"):
-                err = Gtk.Label(label=f"Error: {t['error']}", xalign=0, wrap=True)
-                card.append(err)
-            self.transfers_box.append(card)
 
-    def _render_devices(self, devices: list[dict]) -> None:
-        _clear_box(self.devices_box)
-        if not devices:
-            lbl = Gtk.Label(label="No paired devices yet.", xalign=0)
-            lbl.add_css_class("pb-muted")
-            self.devices_box.append(lbl)
+        for idx, n in enumerate(items[:25]):
+            wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            if idx > 0:
+                wrap.add_css_class("pb-row-divider")
+            wrap.set_margin_top(14)
+            wrap.set_margin_bottom(14)
+            wrap.set_margin_start(18)
+            wrap.set_margin_end(18)
+
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            app_name = n.get("app_name") or "App"
+            top.append(AvatarBadge(app_name))
+
+            mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            mid.set_hexpand(True)
+            title_line = n.get("title") or app_name
+            if title_line != app_name and app_name:
+                header_str = f"{app_name} · {title_line}"
+            else:
+                header_str = title_line
+            t_lbl = Gtk.Label(label=header_str, xalign=0)
+            t_lbl.add_css_class("pb-title-sm")
+            t_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+
+            body_lbl = Gtk.Label(label=n.get("text") or "", xalign=0)
+            body_lbl.add_css_class("pb-muted")
+            body_lbl.set_wrap(True)
+            mid.append(t_lbl)
+            mid.append(body_lbl)
+            top.append(mid)
+
+            right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            right.set_valign(Gtk.Align.START)
+            age_lbl = Gtk.Label(label=format_age(n.get("posted_at_ms")))
+            age_lbl.add_css_class("pb-muted")
+            dismiss_btn = Gtk.Button(label="×")
+            dismiss_btn.add_css_class("pb-btn-ghost")
+            dismiss_btn.set_tooltip_text("Dismiss notification")
+            dismiss_btn.connect(
+                "clicked",
+                lambda _b, ep=n["endpoint_id"], nid=n["notif_id"]: self._do_dismiss(ep, nid),
+            )
+            right.append(age_lbl)
+            right.append(dismiss_btn)
+            top.append(right)
+            wrap.append(top)
+
+            if n.get("can_reply"):
+                r_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                r_box.set_margin_start(48)
+                entry = Gtk.Entry(placeholder_text="Write an inline reply...")
+                entry.add_css_class("pb-entry")
+                entry.set_hexpand(True)
+                send_btn = Gtk.Button(label="Reply")
+                send_btn.add_css_class("pb-btn")
+
+                def do_send(_w: Any, e=entry, ep=n["endpoint_id"], nid=n["notif_id"]) -> None:
+                    txt = e.get_text().strip()
+                    if not txt:
+                        return
+                    e.set_text("")
+                    self._do_reply(ep, nid, txt)
+
+                entry.connect("activate", do_send)
+                send_btn.connect("clicked", do_send)
+                r_box.append(entry)
+                r_box.append(send_btn)
+                wrap.append(r_box)
+
+            self.notif_card.append(wrap)
+
+    def _update_files(self, dev: dict[str, Any] | None, transfers: list[dict[str, Any]]) -> None:
+        if dev:
+            self.drop_title_lbl.set_label(f"Drop files to send to {dev.get('name', 'phone')}")
+            ft_enabled = bool(dev.get("capabilities", {}).get("file_transfer"))
+            self.files_warn_banner.set_visible(not ft_enabled)
+        else:
+            self.drop_title_lbl.set_label("Drop files to send to phone")
+            self.files_warn_banner.set_visible(False)
+
+        transfers_sorted = sorted(transfers, key=lambda t: t.get("transfer_id", ""), reverse=True)[:12]
+        fp = [
+            (
+                t.get("transfer_id"),
+                t.get("bytes_done"),
+                t.get("total_bytes"),
+                t.get("state"),
+                t.get("direction"),
+            )
+            for t in transfers_sorted
+        ]
+        if fp == self._transfer_fingerprint:
             return
-        for d in devices:
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            card.add_css_class("pb-card")
-            state = "Revoked" if d["revoked"] else ("Connected (" + (d.get("link_kind") or "") + ")" if d["connected"] else "Offline")
-            card.append(Gtk.Label(label=f"{d['name']} — {state}", xalign=0))
-            ep = Gtk.Label(label=d["endpoint_id"], xalign=0, selectable=True)
-            ep.add_css_class("pb-muted")
-            card.append(ep)
+        self._transfer_fingerprint = fp
+        self._clear_box(self.transfers_card)
 
-            btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            btn_ping = Gtk.Button(label="Ping")
-            btn_ping.add_css_class("pb-outline")
-            btn_ping.set_sensitive(not d["revoked"])
-            btn_ping.connect("clicked", lambda _b, eid=d["endpoint_id"]: self._ping_peer(eid))
-
-            btn_revoke = Gtk.Button(label="Revoke")
-            btn_revoke.add_css_class("pb-outline")
-            btn_revoke.set_sensitive(not d["revoked"])
-            btn_revoke.connect("clicked", lambda _b, eid=d["endpoint_id"]: self._revoke_peer(eid))
-            btns.append(btn_ping)
-            btns.append(btn_revoke)
-            card.append(btns)
-
-            if not d["revoked"]:
-                caps = d.get("capabilities", {})
-                for key, label in (
-                    ("file_transfer", "Allow File Transfer"),
-                    ("notifications", "Allow Notifications"),
-                    ("media_control", "Allow Media Control"),
-                    ("find_phone", "Allow Find My Phone"),
-                    ("battery", "Allow Battery Updates"),
-                ):
-                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                    lbl = Gtk.Label(label=label, xalign=0, hexpand=True)
-                    sw = Gtk.Switch(active=bool(caps.get(key, False)))
-                    sw.connect("state-set", lambda _s, val, eid=d["endpoint_id"], k=key: self._toggle_cap(eid, k, val))
-                    row.append(lbl)
-                    row.append(sw)
-                    card.append(row)
-            self.devices_box.append(card)
-
-    def _start_pair(self) -> None:
-        self._run_async(
-            lambda: ipc_call({"cmd": "pair_start"}),
-            lambda res, err: self._on_pair_offer(res, err),
-        )
-
-    def _on_pair_offer(self, res, err) -> None:
-        if err or not res or res.get("type") == "error":
-            self._set_feedback(f"Pair error: {err or res.get('message')}")
+        if not transfers_sorted:
+            empty = Gtk.Label(label="No recent file transfers yet.", xalign=0)
+            empty.add_css_class("pb-muted")
+            self.transfers_card.append(empty)
             return
-        self.qr_area.set_rows(res.get("qr_rows", []))
-        self.qr_json_label.set_text(res.get("qr_json", ""))
-        self.qr_card.set_visible(True)
-        self._set_feedback("QR generated (valid 120s)")
 
-    def _ping_default(self) -> None:
-        self._ping_peer(None)
+        for t in transfers_sorted:
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            name_lbl = Gtk.Label(label=t.get("file_name", "file"), xalign=0)
+            name_lbl.add_css_class("pb-title-sm")
+            name_lbl.set_hexpand(True)
+            top.append(name_lbl)
 
-    def _ping_peer(self, eid) -> None:
-        self._set_feedback("Pinging...")
-        self._run_async(
-            lambda: ipc_call({"cmd": "ping", "endpoint_id": eid}),
-            lambda res, err: self._set_feedback(
-                f"Pong from {res['device_name']}: {res['rtt_ms']}ms ({res['link_kind']})"
-                if res and res.get("type") == "pong"
-                else f"Ping failed: {err or res.get('message')}"
-            ),
+            total = max(1, int(t.get("total_bytes") or 0))
+            done = int(t.get("bytes_done") or 0)
+            pct = min(100, int((done * 100) / total))
+            state = t.get("state", "active")
+            direction = t.get("direction", "receive")
+            verb = "Sending" if direction == "send" else "Receiving"
+            done_verb = "Sent" if direction == "send" else "Received"
+
+            st_lbl = Gtk.Label()
+            if state == "completed":
+                st_lbl.set_label(f"{done_verb} · verified")
+                st_lbl.set_markup(f'<span foreground="#2DD4BF" weight="600">{done_verb} · verified</span>')
+            elif state == "failed":
+                err = GLib.markup_escape_text(t.get("error") or "failed")
+                st_lbl.set_markup(f'<span foreground="#F87171">{err}</span>')
+            else:
+                st_lbl.set_label(f"{verb} · {pct}%")
+                st_lbl.add_css_class("pb-muted")
+            top.append(st_lbl)
+            row.append(top)
+
+            pb = Gtk.ProgressBar()
+            pb.add_css_class("pb-progress")
+            pb.set_fraction(1.0 if state == "completed" else max(0.0, min(1.0, done / total)))
+            row.append(pb)
+            self.transfers_card.append(row)
+
+    def _update_devices_page(self, dev: dict[str, Any] | None) -> None:
+        self._updating_switches = True
+        try:
+            if dev:
+                self.dev_card_name.set_label(dev.get("name", "Phone"))
+                self.dev_card_ep.set_label(short_id(dev["endpoint_id"]))
+                caps = dev.get("capabilities", {})
+                for key, sw in self.cap_switches.items():
+                    sw.set_sensitive(True)
+                    sw.set_active(bool(caps.get(key, False)))
+            else:
+                self.dev_card_name.set_label("No paired phone")
+                self.dev_card_ep.set_label("Scan the QR code to pair")
+                for sw in self.cap_switches.values():
+                    sw.set_active(False)
+                    sw.set_sensitive(False)
+        finally:
+            self._updating_switches = False
+
+    # -------------------------------------------------------------- Actions
+
+    def _on_open_pairing(self, _btn: Gtk.Button) -> None:
+        self._switch_page("devices")
+        self._generate_qr()
+
+    def _generate_qr(self) -> None:
+        self.qr_caption.set_label("Generating single-use QR (2 min)...")
+
+        def done(res: dict[str, Any]) -> None:
+            if res.get("type") == "pair_offer":
+                self.qr_rows = res.get("qr_rows", [])
+                self.qr_area.set_rows(self.qr_rows)
+                self.qr_caption.set_label(
+                    "Scan this code with the\nPhoneBridge app on your phone."
+                )
+            else:
+                self.qr_caption.set_label(res.get("message", "Unable to start pairing"))
+
+        self._run_ipc({"cmd": "pair_start"}, done)
+
+    def _do_ping(self) -> None:
+        self._run_ipc(
+            {"cmd": "ping", "endpoint_id": self.selected_ep},
+            lambda r: (
+                self._show_toast(f"Pong {r['rtt_ms']} ms via {r['link_kind']}")
+                if r.get("type") == "pong"
+                else self._show_toast(r.get("message", "Ping failed"))
+            )
+            or self.refresh_all(),
         )
 
-    def _find_phone(self, active: bool) -> None:
-        self._run_async(
-            lambda: ipc_call({"cmd": "find_phone", "endpoint_id": None, "active": active}),
-            lambda res, err: self._set_feedback(
-                res.get("message", "OK") if res and res.get("type") == "ok" else f"Error: {err or res.get('message')}"
-            ),
+    def _do_find(self, active: bool) -> None:
+        self._run_ipc(
+            {"cmd": "find_phone", "endpoint_id": self.selected_ep, "active": active},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
         )
 
-    def _send_media(self, action: str) -> None:
-        self._run_async(
-            lambda: ipc_call({"cmd": "media_command", "endpoint_id": None, "action": action}),
-            lambda res, err: self._set_feedback(
-                res.get("message", "OK") if res and res.get("type") == "ok" else f"Error: {err or res.get('message')}"
-            ),
-        )
-
-    def _reply_notif(self, ep: str, nid: str, entry: Gtk.Entry) -> None:
-        text = entry.get_text().strip()
-        if not text:
+    def _on_copy_endpoint_id(self, _btn: Gtk.Button) -> None:
+        dev = self._active_device()
+        if not dev:
             return
-        entry.set_text("")
-        self._run_async(
-            lambda: ipc_call({"cmd": "reply_notification", "endpoint_id": ep, "notif_id": nid, "reply_text": text}),
-            lambda res, err: self._set_feedback("Reply sent" if res and res.get("type") == "ok" else f"Error: {err or res.get('message')}"),
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(dev["endpoint_id"])
+            self._show_toast("Copied full endpoint ID")
+
+    def _do_media(self, action: str) -> None:
+        self._run_ipc(
+            {"cmd": "media_command", "endpoint_id": self.selected_ep, "action": action},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
         )
 
-    def _dismiss_notif(self, ep: str, nid: str) -> None:
-        self._run_async(
-            lambda: ipc_call({"cmd": "dismiss_notification", "endpoint_id": ep, "notif_id": nid}),
-            lambda _r, _e: self._refresh_all(),
+    def _do_reply(self, ep: str, nid: str, text: str) -> None:
+        self._run_ipc(
+            {"cmd": "reply_notification", "endpoint_id": ep, "notif_id": nid, "reply_text": text},
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
         )
 
-    def _revoke_peer(self, eid: str) -> None:
-        self._run_async(
-            lambda: ipc_call({"cmd": "unpair", "endpoint_id": eid}),
-            lambda _r, _e: self._refresh_all(),
+    def _do_dismiss(self, ep: str, nid: str) -> None:
+        self._run_ipc(
+            {"cmd": "dismiss_notification", "endpoint_id": ep, "notif_id": nid},
+            lambda _r: self.refresh_all(),
         )
 
-    def _toggle_cap(self, eid: str, key: str, val: bool) -> bool:
-        self._run_async(
-            lambda: ipc_call({"cmd": "set_capability", "endpoint_id": eid, "capability": key, "enabled": val}),
-            lambda res, err: self._set_feedback(
-                f"{key} -> {'on' if val else 'off'}"
-                if res and res.get("type") == "ok"
-                else f"Error: {err or res.get('message')}"
-            ),
+    def _on_clear_notifications(self, _btn: Gtk.Button) -> None:
+        self._run_ipc(
+            {"cmd": "clear_notifications"},
+            lambda r: self._show_toast("Cleared notifications") or self.refresh_all(),
         )
+
+    def _on_enable_file_transfer(self, _btn: Gtk.Button) -> None:
+        dev = self._active_device()
+        if not dev:
+            return
+        self._run_ipc(
+            {
+                "cmd": "set_capability",
+                "endpoint_id": dev["endpoint_id"],
+                "capability": "file_transfer",
+                "enabled": True,
+            },
+            lambda _r: self._show_toast("Enabled File transfer") or self.refresh_all(),
+        )
+
+    def _on_cap_toggled(self, key: str, enabled: bool) -> None:
+        if self._updating_switches:
+            return
+        dev = self._active_device()
+        if not dev:
+            return
+        self._run_ipc(
+            {
+                "cmd": "set_capability",
+                "endpoint_id": dev["endpoint_id"],
+                "capability": key,
+                "enabled": enabled,
+            },
+            lambda r: self._show_toast(r.get("message", "")) or self.refresh_all(),
+        )
+
+    def _on_revoke_clicked(self, _btn: Gtk.Button) -> None:
+        dev = self._active_device()
+        if not dev:
+            return
+        ep = dev["endpoint_id"]
+        name = dev.get("name", "this phone")
+        dlg = Adw.AlertDialog.new(
+            f"Revoke {name}?",
+            "This immediately terminates the connection and requires scanning a new QR code to reconnect.",
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("revoke", "Revoke")
+        dlg.set_response_appearance("revoke", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+
+        def on_resp(_d: Adw.AlertDialog, resp: str) -> None:
+            if resp == "revoke":
+                self._run_ipc(
+                    {"cmd": "unpair", "endpoint_id": ep},
+                    lambda r: (
+                        setattr(self, "selected_ep", None),
+                        self._show_toast(r.get("message", "Revoked")),
+                        self.refresh_all(),
+                    )
+                    and None,
+                )
+
+        dlg.connect("response", on_resp)
+        dlg.present(self)
+
+    def _on_choose_files(self, _btn: Gtk.Button) -> None:
+        dlg = Gtk.FileDialog(title="Choose files to send")
+        dlg.open_multiple(self, None, self._on_files_picked)
+
+    def _on_files_picked(self, dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+        try:
+            files = dlg.open_multiple_finish(res)
+        except GLib.Error:
+            return
+        paths = []
+        for i in range(files.get_n_items()):
+            f = files.get_item(i)
+            p = f.get_path() if f else None
+            if p:
+                paths.append(p)
+        self._send_paths(paths)
+
+    def _on_drag_enter(self, _target: Gtk.DropTarget, _x: float, _y: float) -> Gdk.DragAction:
+        self.dropzone.add_css_class("pb-drop-hover")
+        return Gdk.DragAction.COPY
+
+    def _on_drag_leave(self, _target: Gtk.DropTarget) -> None:
+        self.dropzone.remove_css_class("pb-drop-hover")
+
+    def _on_drop_files(self, _target: Gtk.DropTarget, value: Any, _x: float, _y: float) -> bool:
+        self.dropzone.remove_css_class("pb-drop-hover")
+        if isinstance(value, Gdk.FileList):
+            paths = [f.get_path() for f in value.get_files() if f.get_path()]
+            if paths:
+                self._send_paths(paths)
+                return True
         return False
 
-    def _pick_and_send_file(self) -> None:
-        dialog = Gtk.FileDialog(title="Select file to send to phone")
-        dialog.open(self, None, self._on_file_chosen)
+    def _send_paths(self, paths: list[str]) -> None:
+        for p in paths:
+            self._run_ipc(
+                {"cmd": "send_file", "endpoint_id": self.selected_ep, "path": p},
+                lambda r, name=os.path.basename(p): (
+                    self._show_toast(f"Sending {name}...")
+                    if r.get("type") != "error"
+                    else self._show_toast(r.get("message", "Send failed"))
+                )
+                or self.refresh_all(),
+            )
 
-    def _on_file_chosen(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
-        try:
-            gfile = dialog.open_finish(result)
-        except Exception:
-            return
-        path = gfile.get_path() if gfile else None
-        if not path:
-            return
-        self._set_feedback(f"Offering {os.path.basename(path)}...")
-        self._run_async(
-            lambda: ipc_call({"cmd": "send_file", "endpoint_id": None, "path": path}),
-            lambda res, err: self._set_feedback(
-                res.get("message", "Started")
-                if res and res.get("type") == "ok"
-                else f"Send failed: {err or res.get('message')}"
-            ),
-        )
-
-
-def _clear_box(box: Gtk.Box) -> None:
-    child = box.get_first_child()
-    while child is not None:
-        nxt = child.get_next_sibling()
-        box.remove(child)
-        child = nxt
+    def _on_open_folder(self, _btn: Gtk.Button) -> None:
+        folder = str(downloads_dir())
+        subprocess.Popen(["xdg-open", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class PhoneBridgeApp(Adw.Application):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(application_id="com.phonebridge.desktop")
 
     def do_activate(self) -> None:
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS.encode())
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
-            provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-        )
-        win = self.props.active_window or PhoneBridgeWindow(self)
+        provider.load_from_data(APP_CSS.encode("utf-8"))
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+        win = self.props.active_window
+        if win is None:
+            win = PhoneBridgeWindow(self)
         win.present()
 
 
 if __name__ == "__main__":
     app = PhoneBridgeApp()
     sys.exit(app.run(sys.argv))
-

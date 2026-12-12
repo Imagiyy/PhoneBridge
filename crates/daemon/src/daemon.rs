@@ -17,7 +17,7 @@ use iroh::EndpointId;
 use phonebridge_core::{
     DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind, PROTOCOL_VERSION,
     PairingSession,
-    ipc::{DeviceStatus, IpcRequest, IpcResponse, MediaSummary, PeerBattery},
+    ipc::{ActivityEntry, DeviceStatus, IpcRequest, IpcResponse, MediaSummary, PeerBattery},
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
     proto::{
@@ -63,6 +63,9 @@ pub struct DaemonState {
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
     peer_battery: RwLock<HashMap<EndpointId, PeerBattery>>,
     phone_media: RwLock<HashMap<EndpointId, MediaSummary>>,
+    last_rtt_ms: RwLock<HashMap<EndpointId, u64>>,
+    last_seen: RwLock<HashMap<EndpointId, u64>>,
+    recent_activity: RwLock<Vec<ActivityEntry>>,
     transfers: Arc<RwLock<HashMap<String, TransferStatus>>>,
     incoming_rx: Arc<Mutex<HashMap<String, (EndpointId, IncomingFileReceiver)>>>,
     pending_offers: Arc<Mutex<HashMap<String, oneshot::Sender<FileAccept>>>>,
@@ -110,6 +113,9 @@ impl DaemonState {
             pending_pings: Mutex::new(HashMap::new()),
             peer_battery: RwLock::new(HashMap::new()),
             phone_media: RwLock::new(HashMap::new()),
+            last_rtt_ms: RwLock::new(HashMap::new()),
+            last_seen: RwLock::new(HashMap::new()),
+            recent_activity: RwLock::new(Vec::new()),
             transfers: Arc::new(RwLock::new(HashMap::new())),
             incoming_rx: Arc::new(Mutex::new(HashMap::new())),
             pending_offers: Arc::new(Mutex::new(HashMap::new())),
@@ -123,6 +129,21 @@ impl DaemonState {
 
     pub fn endpoint_id(&self) -> EndpointId {
         self.node.endpoint_id()
+    }
+
+    async fn record_activity(&self, kind: &str, summary: String) {
+        let mut items = self.recent_activity.write().await;
+        items.insert(
+            0,
+            ActivityEntry {
+                timestamp_ms: now_unix_ms(),
+                kind: kind.to_string(),
+                summary,
+            },
+        );
+        if items.len() > 30 {
+            items.truncate(30);
+        }
     }
 
     /// Runs the accept loop, reconnect loop, D-Bus watchers, and Unix socket IPC server.
@@ -347,6 +368,10 @@ impl DaemonState {
         if let Some(prev) = old {
             prev.link.close("replaced by newer link").await;
         }
+        self.last_seen.write().await.insert(peer_id, now_unix_ms());
+        if let Some(rtt) = link.rtt_ms() {
+            self.last_rtt_ms.write().await.insert(peer_id, rtt);
+        }
 
         let state = self.clone();
         tokio::spawn(async move {
@@ -397,6 +422,10 @@ impl DaemonState {
             return;
         }
         let dev = dev.unwrap();
+        self.last_seen.write().await.insert(peer_id, now_unix_ms());
+        if let Some(rtt) = link.rtt_ms() {
+            self.last_rtt_ms.write().await.insert(peer_id, rtt);
+        }
 
         match env.body {
             Some(Body::Ping(ping)) => {
@@ -431,6 +460,14 @@ impl DaemonState {
                 if let Some(ref bridge) = self.notifications {
                     if let Err(err) = bridge.post_from_phone(&peer_str, &dev.name, &post).await {
                         warn!("failed to post notification: {err}");
+                    } else {
+                        let app = if post.app_name.is_empty() {
+                            "Phone".to_string()
+                        } else {
+                            post.app_name.clone()
+                        };
+                        self.record_activity("notification", format!("Notification from {app}"))
+                            .await;
                     }
                 }
             }
@@ -575,11 +612,17 @@ impl DaemonState {
                                 st.state = "completed".into();
                                 st.saved_path = Some(saved_str.clone());
                             }
+                            let name = saved_path
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("file")
+                                .to_string();
+                            self.record_activity(
+                                "file",
+                                format!("Received {name} (BLAKE3 verified)"),
+                            )
+                            .await;
                             if let Some(ref bridge) = self.notifications {
-                                let name = saved_path
-                                    .file_name()
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("file");
                                 let _ = bridge
                                     .notify_local("File Received", &format!("Saved {name}"))
                                     .await;
@@ -700,6 +743,8 @@ impl DaemonState {
             match tokio::time::timeout(Duration::from_secs(6), rx).await {
                 Ok(Ok(pong)) => {
                     let rtt_ms = t0.elapsed().as_millis() as u64;
+                    state.last_rtt_ms.write().await.insert(peer_id, rtt_ms);
+                    state.last_seen.write().await.insert(peer_id, now_unix_ms());
                     return Ok((pong, rtt_ms, link.kind()));
                 }
                 Ok(Err(_)) | Err(_) => {
@@ -824,10 +869,16 @@ impl DaemonState {
 
             match tokio::time::timeout(Duration::from_secs(30), done_rx).await {
                 Ok(Ok(done)) if done.ok && done.blake3_hash == expected_hash.as_slice() => {
-                    if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
+                    let fname = if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
                         st.bytes_done = total_bytes;
                         st.state = "completed".into();
-                    }
+                        st.file_name.clone()
+                    } else {
+                        "file".into()
+                    };
+                    state
+                        .record_activity("file", format!("Sent {fname} (BLAKE3 verified)"))
+                        .await;
                 }
                 Ok(Ok(done)) => {
                     if let Some(st) = state.transfers.write().await.get_mut(&tid_bg) {
@@ -889,6 +940,8 @@ impl DaemonState {
                 Ok(devs) => {
                     let peers = state.peers.read().await;
                     let batts = state.peer_battery.read().await;
+                    let rtts = state.last_rtt_ms.read().await;
+                    let seens = state.last_seen.read().await;
                     let devices = devs
                         .into_iter()
                         .map(|d| {
@@ -897,6 +950,11 @@ impl DaemonState {
                                 .and_then(|id| peers.get(&id))
                                 .filter(|p| p.link.is_alive());
                             let battery = parsed.and_then(|id| batts.get(&id).cloned());
+                            let last_rtt_ms = parsed.and_then(|id| {
+                                live.and_then(|p| p.link.rtt_ms())
+                                    .or_else(|| rtts.get(&id).copied())
+                            });
+                            let last_seen_unix_ms = parsed.and_then(|id| seens.get(&id).copied());
                             DeviceStatus {
                                 endpoint_id: d.endpoint_id,
                                 name: d.name,
@@ -904,6 +962,8 @@ impl DaemonState {
                                 revoked: d.revoked,
                                 connected: live.is_some(),
                                 link_kind: live.map(|p| format!("{:?}", p.link.kind())),
+                                last_rtt_ms,
+                                last_seen_unix_ms,
                                 battery,
                                 capabilities: d.capabilities,
                             }
@@ -921,12 +981,23 @@ impl DaemonState {
                     Err(e) => return IpcResponse::Error { message: e.to_string() },
                 };
                 match Self::send_ping_with_recovery(state, target_id).await {
-                    Ok((pong, rtt_ms, link_kind)) => IpcResponse::Pong {
-                        endpoint_id: target_id.to_string(),
-                        device_name: pong.device_name,
-                        rtt_ms,
-                        link_kind: format!("{link_kind:?}"),
-                    },
+                    Ok((pong, rtt_ms, link_kind)) => {
+                        state
+                            .record_activity(
+                                "ping",
+                                format!(
+                                    "Ping to {} ({rtt_ms} ms via {link_kind:?})",
+                                    pong.device_name
+                                ),
+                            )
+                            .await;
+                        IpcResponse::Pong {
+                            endpoint_id: target_id.to_string(),
+                            device_name: pong.device_name,
+                            rtt_ms,
+                            link_kind: format!("{link_kind:?}"),
+                        }
+                    }
                     Err(e) => IpcResponse::Error {
                         message: e.to_string(),
                     },
@@ -985,13 +1056,26 @@ impl DaemonState {
                 };
                 match state.get_or_connect_link(state, target_id).await {
                     Ok(link) => match link.send_envelope(&env).await {
-                        Ok(()) => IpcResponse::Ok {
-                            message: if active {
-                                "ringing phone".into()
-                            } else {
-                                "stopped phone ring".into()
-                            },
-                        },
+                        Ok(()) => {
+                            let label = dev.as_ref().map(|d| d.name.as_str()).unwrap_or("phone");
+                            state
+                                .record_activity(
+                                    "find",
+                                    if active {
+                                        format!("Find my phone ringing on {label}")
+                                    } else {
+                                        format!("Stopped ring on {label}")
+                                    },
+                                )
+                                .await;
+                            IpcResponse::Ok {
+                                message: if active {
+                                    "ringing phone".into()
+                                } else {
+                                    "stopped phone ring".into()
+                                },
+                            }
+                        }
                         Err(e) => IpcResponse::Error {
                             message: e.to_string(),
                         },
@@ -1083,6 +1167,18 @@ impl DaemonState {
                 IpcResponse::Ok {
                     message: "dismissed".into(),
                 }
+            }
+            IpcRequest::ClearNotifications => {
+                if let Some(ref bridge) = state.notifications {
+                    let _ = bridge.clear_all().await;
+                }
+                IpcResponse::Ok {
+                    message: "cleared notifications".into(),
+                }
+            }
+            IpcRequest::ListActivity => {
+                let items = state.recent_activity.read().await.clone();
+                IpcResponse::Activity { items }
             }
             IpcRequest::MediaStatus { endpoint_id } => {
                 let target = resolve_target_peer(&state.store, endpoint_id).ok();
