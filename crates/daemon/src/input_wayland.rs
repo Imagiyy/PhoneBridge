@@ -243,6 +243,9 @@ impl WaylandInputState {
                 vptr.axis(t, wl_pointer::Axis::HorizontalScroll, ev.delta);
                 vptr.frame();
             }
+            PointerEventKind::SwipeThree => {
+                trigger_three_finger_swipe(ev.dx, ev.dy);
+            }
             PointerEventKind::Unspecified => {}
         }
     }
@@ -468,6 +471,9 @@ fn run_uinput_fallback(cmd_rx: &std_mpsc::Receiver<InputCmd>) -> Result<()> {
                             step,
                         ));
                     }
+                    PointerEventKind::SwipeThree => {
+                        trigger_three_finger_swipe(ev.dx, ev.dy);
+                    }
                     PointerEventKind::Unspecified => {}
                 }
                 if !batch.is_empty() {
@@ -527,6 +533,35 @@ fn run_uinput_fallback(cmd_rx: &std_mpsc::Receiver<InputCmd>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn trigger_three_finger_swipe(dx: f64, dy: f64) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    let horizontal = dx.abs() >= dy.abs();
+    std::thread::spawn(move || {
+        if horizontal {
+            let ws = if dx < 0.0 { "e+1" } else { "e-1" };
+            let _ = std::process::Command::new("hyprctl")
+                .args(["dispatch", "workspace", ws])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        } else if dy < 0.0 {
+            let _ = std::process::Command::new("noctalia")
+                .args(["msg", "window-switcher", "toggle"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        } else {
+            let _ = std::process::Command::new("noctalia")
+                .args(["msg", "panel-toggle", "launcher"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    });
 }
 
 fn create_keymap_memfd(bytes: &[u8]) -> Result<OwnedFd> {

@@ -96,6 +96,7 @@ class PhoneBridgeService : Service() {
             data class Move(val dx: Double, val dy: Double) : InputAction()
             data class Button(val button: UInt, val pressed: Boolean) : InputAction()
             data class Scroll(val vertical: Boolean, val delta: Double) : InputAction()
+            data class SwipeThree(val dx: Double, val dy: Double) : InputAction()
             data class KeyLinux(val keycode: UInt, val pressed: Boolean) : InputAction()
             data class KeyText(val text: String) : InputAction()
             data object ReleaseAll : InputAction()
@@ -258,6 +259,10 @@ class PhoneBridgeService : Service() {
 
         fun sendPointerScroll(vertical: Boolean, delta: Double) {
             inputChannel.trySend(InputAction.Scroll(vertical, delta))
+        }
+
+        fun sendSwipeThree(dx: Double, dy: Double) {
+            inputChannel.trySend(InputAction.SwipeThree(dx, dy))
         }
 
         fun sendKeyLinux(keycode: UInt, pressed: Boolean) {
@@ -451,6 +456,7 @@ class PhoneBridgeService : Service() {
             is InputAction.Move -> core.sendPointerMove(null, action.dx, action.dy)
             is InputAction.Button -> core.sendPointerButton(null, action.button, action.pressed)
             is InputAction.Scroll -> core.sendPointerScroll(null, action.vertical, action.delta)
+            is InputAction.SwipeThree -> core.sendPointerSwipeThree(null, action.dx, action.dy)
             is InputAction.KeyLinux -> core.sendKeyLinux(null, action.keycode, action.pressed)
             is InputAction.KeyText -> core.sendKeyText(null, action.text)
             is InputAction.ReleaseAll -> core.releaseAllInput(null)

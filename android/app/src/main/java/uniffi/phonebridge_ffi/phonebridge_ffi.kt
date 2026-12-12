@@ -783,6 +783,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_scroll(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_swipe_three(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_start(
@@ -865,6 +867,8 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_move(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_scroll(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`vertical`: Byte,`delta`: Double,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_swipe_three(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_capability(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`capability`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1066,6 +1070,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_scroll() and 0xFFFF) != 49499) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_pointer_swipe_three() and 0xFFFF) != 6945) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability() and 0xFFFF) != 25873) {
@@ -1574,6 +1581,8 @@ public interface PhoneBridgeCoreInterface {
     
     fun `sendPointerScroll`(`endpointId`: kotlin.String?, `vertical`: kotlin.Boolean, `delta`: kotlin.Double)
     
+    fun `sendPointerSwipeThree`(`endpointId`: kotlin.String?, `dx`: kotlin.Double, `dy`: kotlin.Double)
+    
     fun `setCapability`(`endpointId`: kotlin.String, `capability`: kotlin.String, `enabled`: kotlin.Boolean)
     
     fun `start`()
@@ -2045,6 +2054,21 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         FfiConverterOptionalString.lower(`endpointId`),
         FfiConverterBoolean.lower(`vertical`),
         FfiConverterDouble.lower(`delta`),_status)
+}
+    }
+    
+    
+
+    override fun `sendPointerSwipeThree`(`endpointId`: kotlin.String?, `dx`: kotlin.Double, `dy`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_pointer_swipe_three(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterDouble.lower(`dx`),
+        FfiConverterDouble.lower(`dy`),_status)
 }
     }
     

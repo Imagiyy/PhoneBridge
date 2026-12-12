@@ -1257,6 +1257,20 @@ impl PhoneBridgeCore {
         );
     }
 
+    pub fn send_pointer_swipe_three(&self, endpoint_id: Option<String>, dx: f64, dy: f64) {
+        self.send_input_if(
+            endpoint_id,
+            Body::PointerEvent(PointerEvent {
+                kind: PointerEventKind::SwipeThree as i32,
+                dx,
+                dy,
+                button: 0,
+                pressed: false,
+                delta: 0.0,
+            }),
+        );
+    }
+
     pub fn send_key_linux(&self, endpoint_id: Option<String>, keycode: u32, pressed: bool) {
         self.send_input_if(
             endpoint_id,

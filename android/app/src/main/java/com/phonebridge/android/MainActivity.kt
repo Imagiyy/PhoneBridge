@@ -1257,31 +1257,56 @@ private fun RemoteTab(
                                 val startTime = System.currentTimeMillis()
                                 var maxPointers = 1
                                 var totalMotion = 0.0
+                                var swipeDx = 0.0
+                                var swipeDy = 0.0
+                                var swipeFired = false
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val pressed = event.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) break
                                     if (pressed.size > maxPointers) maxPointers = pressed.size
-                                    val primary = pressed.first()
-                                    val d = primary.positionChange()
-                                    primary.consume()
-                                    pressed.drop(1).forEach { it.consume() }
-                                    val stepDist = kotlin.math.hypot(d.x.toDouble(), d.y.toDouble())
+                                    var meanDx = 0.0
+                                    var meanDy = 0.0
+                                    pressed.forEach {
+                                        val c = it.positionChange()
+                                        meanDx += c.x
+                                        meanDy += c.y
+                                        it.consume()
+                                    }
+                                    meanDx /= pressed.size
+                                    meanDy /= pressed.size
+                                    val stepDist = kotlin.math.hypot(meanDx, meanDy)
                                     if (stepDist > 0.2) {
                                         totalMotion += stepDist
-                                        if (maxPointers >= 2) {
-                                            PhoneBridgeService.sendPointerScroll(true, (-d.y * 0.9).toDouble())
-                                        } else {
-                                            PhoneBridgeService.sendPointerMove(
-                                                (d.x * 1.65).toDouble(),
-                                                (d.y * 1.65).toDouble(),
-                                            )
+                                        when {
+                                            maxPointers >= 3 -> {
+                                                swipeDx += meanDx
+                                                swipeDy += meanDy
+                                                if (!swipeFired && kotlin.math.hypot(swipeDx, swipeDy) >= 80.0) {
+                                                    swipeFired = true
+                                                    PhoneBridgeService.sendSwipeThree(swipeDx, swipeDy)
+                                                }
+                                            }
+                                            maxPointers == 2 -> {
+                                                if (kotlin.math.abs(meanDy) >= kotlin.math.abs(meanDx)) {
+                                                    PhoneBridgeService.sendPointerScroll(true, -meanDy * 0.9)
+                                                } else {
+                                                    PhoneBridgeService.sendPointerScroll(false, -meanDx * 0.9)
+                                                }
+                                            }
+                                            totalMotion >= 4.0 -> {
+                                                PhoneBridgeService.sendPointerMove(meanDx * 1.65, meanDy * 1.65)
+                                            }
                                         }
                                     }
                                 }
                                 val elapsed = System.currentTimeMillis() - startTime
                                 if (totalMotion < 14.0 && elapsed < 280L) {
-                                    val btn = if (maxPointers >= 2) 273u else 272u
+                                    val btn = when {
+                                        maxPointers >= 3 -> 274u
+                                        maxPointers == 2 -> 273u
+                                        else -> 272u
+                                    }
                                     PhoneBridgeService.sendPointerButton(btn, true)
                                     PhoneBridgeService.sendPointerButton(btn, false)
                                 }
@@ -1290,8 +1315,8 @@ private fun RemoteTab(
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Drag to move cursor · 2-finger scroll", color = BridgePalette.Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("Tap = left click · 2-finger tap = right click", color = BridgePalette.MutedInk, fontSize = 11.sp)
+                        Text("1-finger move · 2-finger scroll · 3-finger swipe", color = BridgePalette.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        Text("3-finger L/R = workspace · U/D = switcher/launcher", color = BridgePalette.MutedInk, fontSize = 11.sp)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
