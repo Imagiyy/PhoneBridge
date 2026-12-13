@@ -75,41 +75,6 @@ enum Commands {
         text: String,
         endpoint_id: Option<String>,
     },
-    /// List or refresh synced Android apps for desktop launcher integration
-    Apps {
-        #[arg(long)]
-        sync: bool,
-        endpoint_id: Option<String>,
-    },
-    /// Launch a synced Android app in its own desktop window via scrcpy
-    LaunchApp {
-        package_name: String,
-        endpoint_id: Option<String>,
-    },
-    /// Mirror phone screen in a supervised scrcpy window
-    Mirror {
-        #[arg(long)]
-        no_keep_awake: bool,
-        endpoint_id: Option<String>,
-    },
-    /// Stream phone camera to a v4l2loopback sink (or --preview window)
-    Webcam {
-        #[arg(long)]
-        sink: Option<String>,
-        #[arg(long)]
-        facing: Option<String>,
-        #[arg(long)]
-        size: Option<String>,
-        #[arg(long)]
-        preview: bool,
-        #[arg(long)]
-        sinks: bool,
-        endpoint_id: Option<String>,
-    },
-    /// List active supervised scrcpy sessions
-    Sessions,
-    /// Stop one or all supervised scrcpy sessions
-    StopMirror { session_id: Option<String> },
     /// Show Bluetooth HFP telephony and active call status
     Calls,
     /// Dial a phone number over Bluetooth HFP
@@ -162,7 +127,7 @@ enum Commands {
         body: Option<String>,
         endpoint_id: Option<String>,
     },
-    /// Run system health diagnostics across PipeWire, BlueZ, Wayland, Notifications, and scrcpy
+    /// Run system health diagnostics across PipeWire, BlueZ, Wayland, and Notifications
     Doctor,
     /// Mount the phone's sync folder at ~/PhoneBridge (FUSE)
     Mount,
@@ -315,44 +280,6 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                 println!("{:<18}  {}", c.id, c.label);
             }
         }
-        IpcResponse::AndroidApps { apps } => {
-            if apps.is_empty() {
-                println!("No synced Android apps yet (enable screen_mirror and run `phonectl apps --sync`).");
-            } else {
-                for a in apps {
-                    println!("{:<36}  {}", a.package_name, a.label);
-                }
-            }
-        }
-        IpcResponse::ScrcpySessions { sessions } => {
-            if sessions.is_empty() {
-                println!("No active scrcpy sessions.");
-            } else {
-                for s in sessions {
-                    println!(
-                        "{:<28}  {:?}  pid={}  class={}",
-                        s.session_id,
-                        s.kind,
-                        s.pid,
-                        s.window_class.as_deref().unwrap_or("-")
-                    );
-                }
-            }
-        }
-        IpcResponse::V4l2Sinks {
-            sinks,
-            loopback_loaded,
-            help,
-        } => {
-            println!("v4l2loopback loaded: {loopback_loaded}");
-            for s in sinks {
-                let tag = if s.is_loopback { "loopback" } else { "hardware" };
-                println!("  {}  [{}]  {}", s.device_path, tag, s.label);
-            }
-            if let Some(h) = help {
-                println!("\n{h}");
-            }
-        }
         IpcResponse::TelephonyStatus { snapshot } => {
             println!(
                 "media:    target={:?} (bt_connected={}, a2dp_laptop={})",
@@ -488,49 +415,6 @@ async fn main() -> Result<()> {
             command_id,
         },
         Commands::Clip { text, endpoint_id } => IpcRequest::SendClipboardText { endpoint_id, text },
-        Commands::Apps { sync, endpoint_id } => {
-            if sync {
-                IpcRequest::SyncApps { endpoint_id }
-            } else {
-                IpcRequest::ListApps { endpoint_id }
-            }
-        }
-        Commands::LaunchApp {
-            package_name,
-            endpoint_id,
-        } => IpcRequest::LaunchApp {
-            endpoint_id,
-            package_name,
-        },
-        Commands::Mirror {
-            no_keep_awake,
-            endpoint_id,
-        } => IpcRequest::StartMirror {
-            endpoint_id,
-            keep_awake: Some(!no_keep_awake),
-        },
-        Commands::Webcam {
-            sink,
-            facing,
-            size,
-            preview,
-            sinks,
-            endpoint_id,
-        } => {
-            if sinks {
-                IpcRequest::ListV4l2Sinks
-            } else {
-                IpcRequest::StartWebcam {
-                    endpoint_id,
-                    v4l2_sink: sink,
-                    facing,
-                    camera_size: size,
-                    preview_window: Some(preview),
-                }
-            }
-        }
-        Commands::Sessions => IpcRequest::ListScrcpySessions,
-        Commands::StopMirror { session_id } => IpcRequest::StopScrcpy { session_id },
         Commands::Calls => IpcRequest::TelephonyStatus,
         Commands::Dial {
             number,

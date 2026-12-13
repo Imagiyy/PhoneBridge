@@ -8,7 +8,6 @@ mod doctor;
 mod fuse_mount;
 mod input_wayland;
 mod keystore;
-mod mirror;
 mod mpris;
 mod notifications;
 mod store;

@@ -47,11 +47,6 @@ dependencies {
     // UniFFI JNA runtime
     implementation("net.java.dev.jna:jna:5.15.0@aar")
 
-    // Shizuku + hidden API access for Android 15 background clipboard reading
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
-
     // QR scanning via CameraX + ZXing
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")

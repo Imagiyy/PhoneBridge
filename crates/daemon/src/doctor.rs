@@ -1,4 +1,4 @@
-//! System diagnostics (`phonectl doctor`) covering PipeWire, BlueZ, Wayland, Notifications, ADB, and scrcpy.
+//! System diagnostics (`phonectl doctor`) covering PipeWire, BlueZ, Wayland, and Notifications.
 
 use std::process::Stdio;
 
@@ -6,7 +6,7 @@ use phonebridge_core::ipc::DoctorCheck;
 use tokio::process::Command;
 use zbus::{Connection as DbusConnection, Proxy};
 
-use crate::{daemon::DaemonState, mirror::discover_v4l2_sinks};
+use crate::daemon::DaemonState;
 
 /// Executes diagnostic checks across all desktop PhoneBridge integrations cleanly.
 pub async fn run_doctor(state: &DaemonState) -> (Vec<DoctorCheck>, String) {
@@ -90,35 +90,6 @@ pub async fn run_doctor(state: &DaemonState) -> (Vec<DoctorCheck>, String) {
 
     // 5. Wayland Clipboard & Virtual Input
     checks.push(state.doctor_wayland_check());
-
-    // 6. scrcpy + ADB + v4l2loopback
-    let scrcpy_ver = cmd_first_line("scrcpy", &["--version"]).await;
-    let adb_ready = check_adb_ready().await;
-    let (sinks, loopback) = discover_v4l2_sinks();
-    let lb_count = sinks.iter().filter(|s| s.is_loopback).count();
-    checks.push(DoctorCheck {
-        name: "scrcpy_adb_webcam".into(),
-        ok: scrcpy_ver.is_some() && adb_ready.is_some(),
-        status: if scrcpy_ver.is_some() && adb_ready.is_some() {
-            "ok".into()
-        } else {
-            "warn".into()
-        },
-        detail: format!(
-            "scrcpy={}, adb={}, v4l2loopback={} ({} sink(s))",
-            scrcpy_ver.as_deref().unwrap_or("missing"),
-            adb_ready.as_deref().unwrap_or("no authorized device"),
-            yes_no(loopback),
-            lb_count
-        ),
-        hint: if adb_ready.is_none() {
-            Some("Connect USB ADB or pair Wireless Debugging to mirror apps/screen.".into())
-        } else if !loopback {
-            Some("Optional virtual webcam sink: sudo dnf install akmod-v4l2loopback v4l2loopback && sudo modprobe v4l2loopback exclusive_caps=1 card_label=\"PhoneBridge Camera\"".into())
-        } else {
-            None
-        },
-    });
 
     let passed = checks.iter().filter(|c| c.ok).count();
     let total = checks.len();
@@ -219,29 +190,6 @@ async fn cmd_first_line(bin: &str, args: &[&str]) -> Option<String> {
         .next()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-async fn check_adb_ready() -> Option<String> {
-    let out = Command::new("adb").args(["devices"]).output().await.ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let ready: Vec<&str> = text
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let serial = parts.next()?;
-            let status = parts.next()?;
-            (status == "device").then_some(serial)
-        })
-        .collect();
-    if ready.is_empty() {
-        None
-    } else {
-        Some(format!("{} device(s) ({})", ready.len(), ready[0]))
-    }
 }
 
 fn yes_no(b: bool) -> &'static str {

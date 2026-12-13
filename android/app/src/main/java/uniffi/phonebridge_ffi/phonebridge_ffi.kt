@@ -769,8 +769,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_run_remote_command(
     ): Int
-    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_android_app_catalog(
-    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_contacts(
@@ -873,8 +871,6 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_revoke_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_run_remote_command(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`commandId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
-    ): Unit
-    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_android_app_catalog(`ptr`: Long,`apps`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_clipboard(`ptr`: Long,`mimeType`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`sensitive`: Byte,uniffi_out_err: Pointer, 
     ): Byte
@@ -1089,9 +1085,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_run_remote_command() and 0xFFFF) != 65269) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_android_app_catalog() and 0xFFFF) != 14473) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_clipboard() and 0xFFFF) != 53783) {
@@ -1645,8 +1638,6 @@ public interface PhoneBridgeCoreInterface {
     
     fun `runRemoteCommand`(`endpointId`: kotlin.String?, `commandId`: kotlin.String)
     
-    fun `sendAndroidAppCatalog`(`apps`: List<AndroidAppItem>)
-    
     fun `sendClipboard`(`mimeType`: kotlin.String, `data`: kotlin.ByteArray, `sensitive`: kotlin.Boolean): kotlin.Boolean
     
     fun `sendContacts`(`contacts`: List<ContactItem>)
@@ -2056,20 +2047,6 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
     
 
-    
-    @Throws(FfiException::class)override fun `sendAndroidAppCatalog`(`apps`: List<AndroidAppItem>)
-        = 
-    callWithHandle {
-    uniffiRustCallWithError(FfiException) { _status ->
-    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_android_app_catalog(
-        it,
-        
-        FfiConverterSequenceTypeAndroidAppItem.lower(`apps`),_status)
-}
-    }
-    
-    
-
     override fun `sendClipboard`(`mimeType`: kotlin.String, `data`: kotlin.ByteArray, `sensitive`: kotlin.Boolean): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -2419,49 +2396,6 @@ public object FfiConverterTypePhoneBridgeCore: FfiConverter<PhoneBridgeCore, Lon
 
 
 
-data class AndroidAppItem (
-    var `packageName`: kotlin.String
-    , 
-    var `label`: kotlin.String
-    , 
-    var `iconPng`: kotlin.ByteArray
-    
-){
-    
-
-    
-
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeAndroidAppItem: FfiConverterRustBuffer<AndroidAppItem> {
-    override fun read(buf: ByteBuffer): AndroidAppItem {
-        return AndroidAppItem(
-            FfiConverterString.read(buf),
-            FfiConverterString.read(buf),
-            FfiConverterByteArray.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: AndroidAppItem) = (
-            FfiConverterString.allocationSize(value.`packageName`) +
-            FfiConverterString.allocationSize(value.`label`) +
-            FfiConverterByteArray.allocationSize(value.`iconPng`)
-    )
-
-    override fun write(value: AndroidAppItem, buf: ByteBuffer) {
-            FfiConverterString.write(value.`packageName`, buf)
-            FfiConverterString.write(value.`label`, buf)
-            FfiConverterByteArray.write(value.`iconPng`, buf)
-    }
-}
-
-
-
 data class CapabilityState (
     var `ping`: kotlin.Boolean
     , 
@@ -2481,15 +2415,11 @@ data class CapabilityState (
     , 
     var `remoteCommands`: kotlin.Boolean
     , 
-    var `screenMirror`: kotlin.Boolean
-    , 
     var `calls`: kotlin.Boolean
     , 
     var `sms`: kotlin.Boolean
     , 
     var `filesystemMount`: kotlin.Boolean
-    , 
-    var `adbTunnel`: kotlin.Boolean
     
 ){
     
@@ -2518,8 +2448,6 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2533,11 +2461,9 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.allocationSize(value.`clipboard`) +
             FfiConverterBoolean.allocationSize(value.`remoteInput`) +
             FfiConverterBoolean.allocationSize(value.`remoteCommands`) +
-            FfiConverterBoolean.allocationSize(value.`screenMirror`) +
             FfiConverterBoolean.allocationSize(value.`calls`) +
             FfiConverterBoolean.allocationSize(value.`sms`) +
-            FfiConverterBoolean.allocationSize(value.`filesystemMount`) +
-            FfiConverterBoolean.allocationSize(value.`adbTunnel`)
+            FfiConverterBoolean.allocationSize(value.`filesystemMount`)
     )
 
     override fun write(value: CapabilityState, buf: ByteBuffer) {
@@ -2550,11 +2476,9 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.write(value.`clipboard`, buf)
             FfiConverterBoolean.write(value.`remoteInput`, buf)
             FfiConverterBoolean.write(value.`remoteCommands`, buf)
-            FfiConverterBoolean.write(value.`screenMirror`, buf)
             FfiConverterBoolean.write(value.`calls`, buf)
             FfiConverterBoolean.write(value.`sms`, buf)
             FfiConverterBoolean.write(value.`filesystemMount`, buf)
-            FfiConverterBoolean.write(value.`adbTunnel`, buf)
     }
 }
 
@@ -3139,9 +3063,6 @@ sealed class IncomingEvent {
         companion object
     }
     
-    object AndroidAppsRequested : IncomingEvent()
-    
-    
     object ContactsRequested : IncomingEvent()
     
     
@@ -3256,33 +3177,32 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 FfiConverterBoolean.read(buf),
                 FfiConverterString.read(buf),
                 )
-            10 -> IncomingEvent.AndroidAppsRequested
-            11 -> IncomingEvent.ContactsRequested
-            12 -> IncomingEvent.SmsThreadsRequested(
+            10 -> IncomingEvent.ContactsRequested
+            11 -> IncomingEvent.SmsThreadsRequested(
                 FfiConverterUInt.read(buf),
                 )
-            13 -> IncomingEvent.SmsMessagesRequested(
+            12 -> IncomingEvent.SmsMessagesRequested(
                 FfiConverterLong.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            14 -> IncomingEvent.SmsSendRequested(
+            13 -> IncomingEvent.SmsSendRequested(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            15 -> IncomingEvent.CallAudioTargetChanged(
+            14 -> IncomingEvent.CallAudioTargetChanged(
                 FfiConverterString.read(buf),
                 )
-            16 -> IncomingEvent.AudioRoutingUpdated(
+            15 -> IncomingEvent.AudioRoutingUpdated(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            17 -> IncomingEvent.CameraPullRequested(
+            16 -> IncomingEvent.CameraPullRequested(
                 FfiConverterString.read(buf),
                 )
-            18 -> IncomingEvent.SyncChanged
+            17 -> IncomingEvent.SyncChanged
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -3354,12 +3274,6 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 + FfiConverterString.allocationSize(value.`commandId`)
                 + FfiConverterBoolean.allocationSize(value.`ok`)
                 + FfiConverterString.allocationSize(value.`message`)
-            )
-        }
-        is IncomingEvent.AndroidAppsRequested -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
             )
         }
         is IncomingEvent.ContactsRequested -> {
@@ -3476,39 +3390,35 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 FfiConverterString.write(value.`message`, buf)
                 Unit
             }
-            is IncomingEvent.AndroidAppsRequested -> {
+            is IncomingEvent.ContactsRequested -> {
                 buf.putInt(10)
                 Unit
             }
-            is IncomingEvent.ContactsRequested -> {
-                buf.putInt(11)
-                Unit
-            }
             is IncomingEvent.SmsThreadsRequested -> {
-                buf.putInt(12)
+                buf.putInt(11)
                 FfiConverterUInt.write(value.`limit`, buf)
                 Unit
             }
             is IncomingEvent.SmsMessagesRequested -> {
-                buf.putInt(13)
+                buf.putInt(12)
                 FfiConverterLong.write(value.`threadId`, buf)
                 FfiConverterUInt.write(value.`limit`, buf)
                 Unit
             }
             is IncomingEvent.SmsSendRequested -> {
-                buf.putInt(14)
+                buf.putInt(13)
                 FfiConverterString.write(value.`requestId`, buf)
                 FfiConverterString.write(value.`address`, buf)
                 FfiConverterString.write(value.`body`, buf)
                 Unit
             }
             is IncomingEvent.CallAudioTargetChanged -> {
-                buf.putInt(15)
+                buf.putInt(14)
                 FfiConverterString.write(value.`target`, buf)
                 Unit
             }
             is IncomingEvent.AudioRoutingUpdated -> {
-                buf.putInt(16)
+                buf.putInt(15)
                 FfiConverterString.write(value.`mediaTarget`, buf)
                 FfiConverterString.write(value.`callTarget`, buf)
                 FfiConverterBoolean.write(value.`bluetoothConnected`, buf)
@@ -3516,12 +3426,12 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 Unit
             }
             is IncomingEvent.CameraPullRequested -> {
-                buf.putInt(17)
+                buf.putInt(16)
                 FfiConverterString.write(value.`relPath`, buf)
                 Unit
             }
             is IncomingEvent.SyncChanged -> {
-                buf.putInt(18)
+                buf.putInt(17)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -3590,34 +3500,6 @@ public object FfiConverterOptionalTypeDesktopMediaInfo: FfiConverterRustBuffer<D
         } else {
             buf.put(1)
             FfiConverterTypeDesktopMediaInfo.write(value, buf)
-        }
-    }
-}
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceTypeAndroidAppItem: FfiConverterRustBuffer<List<AndroidAppItem>> {
-    override fun read(buf: ByteBuffer): List<AndroidAppItem> {
-        val len = buf.getInt()
-        return List<AndroidAppItem>(len) {
-            FfiConverterTypeAndroidAppItem.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<AndroidAppItem>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypeAndroidAppItem.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<AndroidAppItem>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypeAndroidAppItem.write(it, buf)
         }
     }
 }

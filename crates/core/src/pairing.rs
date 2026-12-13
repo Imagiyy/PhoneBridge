@@ -45,13 +45,11 @@ pub struct Capabilities {
     // Sensitive capabilities (strictly OFF by default)
     pub clipboard: bool,
     pub remote_input: bool,
-    pub screen_mirror: bool,
     pub file_transfer: bool,
     pub filesystem_mount: bool,
     pub calls: bool,
     pub sms: bool,
     pub remote_commands: bool,
-    pub adb_tunnel: bool,
 }
 
 impl Default for Capabilities {
@@ -64,13 +62,11 @@ impl Default for Capabilities {
             find_phone: true,
             clipboard: false,
             remote_input: false,
-            screen_mirror: false,
             file_transfer: false,
             filesystem_mount: false,
             calls: false,
             sms: false,
             remote_commands: false,
-            adb_tunnel: false,
         }
     }
 }
@@ -86,13 +82,11 @@ impl Capabilities {
             "find_phone" => self.find_phone = enabled,
             "clipboard" => self.clipboard = enabled,
             "remote_input" => self.remote_input = enabled,
-            "screen_mirror" => self.screen_mirror = enabled,
             "file_transfer" => self.file_transfer = enabled,
             "filesystem_mount" => self.filesystem_mount = enabled,
             "calls" => self.calls = enabled,
             "sms" => self.sms = enabled,
             "remote_commands" => self.remote_commands = enabled,
-            "adb_tunnel" => self.adb_tunnel = enabled,
             _ => return Err("unknown capability"),
         }
         Ok(())
@@ -295,13 +289,11 @@ mod tests {
         assert!(caps.ping);
         assert!(!caps.clipboard);
         assert!(!caps.remote_input);
-        assert!(!caps.screen_mirror);
         assert!(!caps.file_transfer);
         assert!(!caps.filesystem_mount);
         assert!(!caps.calls);
         assert!(!caps.sms);
         assert!(!caps.remote_commands);
-        assert!(!caps.adb_tunnel);
     }
 
     #[test]
@@ -310,7 +302,6 @@ mod tests {
         for name in [
             "clipboard",
             "remote_input",
-            "screen_mirror",
             "file_transfer",
             "remote_commands",
         ] {
@@ -318,7 +309,6 @@ mod tests {
         }
         assert!(caps.clipboard);
         assert!(caps.remote_input);
-        assert!(caps.screen_mirror);
         assert!(caps.file_transfer);
         assert!(caps.remote_commands);
         assert!(caps.set_by_name("nonexistent", true).is_err());

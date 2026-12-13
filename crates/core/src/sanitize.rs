@@ -5,40 +5,7 @@ use std::path::{Path, PathBuf};
 /// Maximum sanitized filename length in bytes.
 pub const MAX_FILENAME_BYTES: usize = 200;
 
-/// Maximum Android package name length in bytes.
-pub const MAX_PACKAGE_NAME_BYTES: usize = 255;
-
-/// Maximum PNG icon payload accepted per Android app (256 KiB).
-pub const MAX_APP_ICON_BYTES: usize = 256 * 1024;
-
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-
-/// Validates an Android application package name (`com.example.app`) strictly so it can be
-/// safely passed to `scrcpy`, `.desktop` entries, and icon filenames without traversal or injection.
-pub fn validate_package_name(raw: &str) -> Result<&str, &'static str> {
-    if raw.is_empty() || raw.len() > MAX_PACKAGE_NAME_BYTES {
-        return Err("package name must be 1..=255 bytes");
-    }
-    let segments: Vec<&str> = raw.split('.').collect();
-    if segments.len() < 2 {
-        return Err("package name must have at least two dot-separated segments");
-    }
-    for seg in segments {
-        let mut chars = seg.chars();
-        let Some(first) = chars.next() else {
-            return Err("package name contains an empty segment");
-        };
-        if !(first.is_ascii_alphabetic() || first == '_') {
-            return Err("package segment must start with ASCII letter or '_'");
-        }
-        if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err("package segment contains unsupported characters");
-        }
-    }
-    Ok(raw)
-}
-
-/// Sanitizes untrusted display strings written into `.desktop` keys or window titles.
+/// Sanitizes untrusted display strings written into display labels or contact names.
 pub fn sanitize_desktop_text(raw: &str, fallback: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -58,11 +25,6 @@ pub fn sanitize_desktop_text(raw: &str, fallback: &str) -> String {
     } else {
         out
     }
-}
-
-/// Verifies an icon payload is a non-empty PNG image within [`MAX_APP_ICON_BYTES`].
-pub fn is_valid_png_icon(bytes: &[u8]) -> bool {
-    !bytes.is_empty() && bytes.len() <= MAX_APP_ICON_BYTES && bytes.starts_with(PNG_MAGIC)
 }
 
 /// Validates and strips formatting punctuation from a dial/SMS phone number (`+`, digits, `*`, `#`).
@@ -230,26 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn validates_android_package_names_strictly() {
-        assert_eq!(validate_package_name("com.android.settings").unwrap(), "com.android.settings");
-        assert_eq!(validate_package_name("org.mozilla.firefox_beta").unwrap(), "org.mozilla.firefox_beta");
-        assert!(validate_package_name("").is_err());
-        assert!(validate_package_name("settings").is_err());
-        assert!(validate_package_name("com..settings").is_err());
-        assert!(validate_package_name("../com.evil").is_err());
-        assert!(validate_package_name("com.evil/app").is_err());
-        assert!(validate_package_name("com.evil;id").is_err());
-        assert!(validate_package_name("com.1bad").is_err());
-        assert!(validate_package_name("com.bad space").is_err());
-    }
-
-    #[test]
-    fn sanitizes_desktop_text_and_validates_png() {
+    fn sanitizes_desktop_text() {
         assert_eq!(sanitize_desktop_text("Foo\nExec=sh %u\r\n  Bar\0", "App"), "Foo Exec=sh u Bar");
         assert_eq!(sanitize_desktop_text("   \n\t ", "Android App"), "Android App");
-        assert!(is_valid_png_icon(b"\x89PNG\r\n\x1a\nrest"));
-        assert!(!is_valid_png_icon(b"not-a-png"));
-        assert!(!is_valid_png_icon(&[]));
     }
 
     #[test]

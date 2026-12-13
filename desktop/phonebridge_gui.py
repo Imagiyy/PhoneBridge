@@ -719,18 +719,13 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._notif_fingerprint: list[tuple[Any, ...]] = []
         self._activity_fingerprint: list[tuple[Any, ...]] = []
         self._transfer_fingerprint: list[tuple[Any, ...]] = []
-        self._apps_fingerprint: tuple[Any, ...] | None = None
-        self._sessions_fingerprint: list[tuple[Any, ...]] | None = None
-        self._v4l2_fingerprint: tuple[Any, ...] | None = None
         self._tel_fingerprint: tuple[Any, ...] | None = None
         self._threads_fingerprint: list[tuple[Any, ...]] | None = None
         self._msgs_fingerprint: tuple[Any, ...] | None = None
-        self.synced_apps: list[dict[str, Any]] = []
         self.synced_contacts: list[dict[str, Any]] = []
         self.synced_threads: list[dict[str, Any]] = []
         self.selected_sms_thread_id: int | None = None
         self.selected_sms_address: str = ""
-        self.v4l2_sink_values: list[str | None] = [None]
         self._updating_switches = False
         self._toast_timer: int = 0
 
@@ -764,7 +759,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self.stack.add_named(self._build_overview_page(), "overview")
         self.stack.add_named(self._build_activity_page(), "activity")
         self.stack.add_named(self._build_files_page(), "files")
-        self.stack.add_named(self._build_apps_page(), "apps")
         self.stack.add_named(self._build_calls_page(), "calls")
         self.stack.add_named(self._build_devices_page(), "devices")
 
@@ -802,7 +796,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("overview", "go-home-symbolic", "Overview"),
             ("activity", "alarm-symbolic", "Activity"),
             ("files", "folder-symbolic", "Files"),
-            ("apps", "video-display-symbolic", "Apps & Mirror"),
             ("calls", "call-start-symbolic", "Calls & SMS"),
             ("devices", "phone-symbolic", "Devices"),
         ]
@@ -1255,107 +1248,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         return page
 
-    # -------------------------------------------------------- Apps & Mirror Page
-
-    def _build_apps_page(self) -> Gtk.ScrolledWindow:
-        page, inner = self._page_container()
-
-        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        title = Gtk.Label(label="Apps & Mirror", xalign=0)
-        title.add_css_class("pb-page-title")
-        title.set_hexpand(True)
-        hdr.append(title)
-
-        self.apps_status_pill = self._make_status_pill()
-        hdr.append(self.apps_status_pill)
-
-        sync_btn = Gtk.Button(label="Sync apps")
-        sync_btn.add_css_class("pb-btn")
-        sync_btn.connect("clicked", self._on_sync_apps_clicked)
-        hdr.append(sync_btn)
-
-        mirror_btn = Gtk.Button(label="Mirror screen")
-        mirror_btn.add_css_class("pb-btn-accent")
-        mirror_btn.connect("clicked", self._on_start_mirror_clicked)
-        hdr.append(mirror_btn)
-        inner.append(hdr)
-
-        self.apps_warn_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.apps_warn_banner.add_css_class("pb-banner-warn")
-        self.apps_warn_banner.add_css_class("pb-pad-banner")
-        warn_lbl = Gtk.Label(label="Screen mirror & apps is off for this phone.", xalign=0)
-        warn_lbl.set_hexpand(True)
-        enable_btn = Gtk.Button(label="Enable")
-        enable_btn.add_css_class("pb-btn")
-        enable_btn.connect("clicked", self._on_enable_screen_mirror)
-        self.apps_warn_banner.append(warn_lbl)
-        self.apps_warn_banner.append(enable_btn)
-        self.apps_warn_banner.set_visible(False)
-        inner.append(self.apps_warn_banner)
-
-        # Webcam & Active scrcpy Sessions card
-        cam_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        cam_card.add_css_class("pb-card")
-        cam_card.add_css_class("pb-pad-card")
-
-        cam_hdr = Gtk.Label(label="WEBCAM & ACTIVE SESSIONS", xalign=0)
-        cam_hdr.add_css_class("pb-micro-label")
-        cam_card.append(cam_hdr)
-
-        cam_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.cam_facing_dd = Gtk.DropDown.new_from_strings(["Back camera", "Front camera"])
-        self.cam_facing_dd.add_css_class("pb-dropdown")
-        self.cam_facing_dd.set_valign(Gtk.Align.CENTER)
-        cam_row.append(self.cam_facing_dd)
-
-        self.cam_sink_dd = Gtk.DropDown.new_from_strings(["Preview window"])
-        self.cam_sink_dd.add_css_class("pb-dropdown")
-        self.cam_sink_dd.set_valign(Gtk.Align.CENTER)
-        self.cam_sink_dd.set_hexpand(True)
-        cam_row.append(self.cam_sink_dd)
-
-        start_cam_btn = Gtk.Button(label="Start webcam")
-        start_cam_btn.add_css_class("pb-btn")
-        start_cam_btn.connect("clicked", self._on_start_webcam_clicked)
-        cam_row.append(start_cam_btn)
-
-        stop_all_btn = Gtk.Button(label="Stop all")
-        stop_all_btn.add_css_class("pb-btn")
-        stop_all_btn.connect("clicked", lambda _b: self._stop_scrcpy(None))
-        cam_row.append(stop_all_btn)
-        cam_card.append(cam_row)
-
-        self.webcam_help_lbl = Gtk.Label(label="Checking V4L2 camera sinks...", xalign=0)
-        self.webcam_help_lbl.add_css_class("pb-muted")
-        self.webcam_help_lbl.set_wrap(True)
-        cam_card.append(self.webcam_help_lbl)
-
-        self.sessions_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        cam_card.append(self.sessions_box)
-        inner.append(cam_card)
-
-        # Android Apps card
-        apps_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        apps_hdr.set_margin_top(6)
-        self.apps_count_lbl = Gtk.Label(label="ANDROID APPS (0)", xalign=0)
-        self.apps_count_lbl.add_css_class("pb-micro-label")
-        self.apps_count_lbl.set_hexpand(True)
-        apps_hdr.append(self.apps_count_lbl)
-
-        self.app_search_entry = Gtk.Entry(placeholder_text="Filter apps (also in Noctalia launcher)...")
-        self.app_search_entry.add_css_class("pb-entry")
-        self.app_search_entry.set_size_request(260, -1)
-        self.app_search_entry.connect("changed", lambda _e: self._render_apps_list())
-        apps_hdr.append(self.app_search_entry)
-        inner.append(apps_hdr)
-
-        self.apps_list_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.apps_list_card.add_css_class("pb-card")
-        self.apps_list_card.set_vexpand(True)
-        inner.append(self.apps_list_card)
-
-        return page
-
     # -------------------------------------------------------- Calls & SMS Page
 
     def _build_calls_page(self) -> Gtk.ScrolledWindow:
@@ -1636,7 +1528,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("clipboard", "Clipboard sync", "Share text and images"),
             ("remote_input", "Remote input", "Phone touchpad and keyboard"),
             ("remote_commands", "Remote commands", "Allowlisted actions only"),
-            ("screen_mirror", "Screen mirror & apps", "Launch Android apps & webcam"),
             ("calls", "Calls & Contacts", "Place/answer calls & caller names"),
             ("sms", "SMS messaging", "Read threads & send standard SMS"),
             ("filesystem_mount", "Filesystem mount & sync", "Mount phone folder + two-way folder sync"),
@@ -1761,9 +1652,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 tx_res = ipc_call({"cmd": "list_transfers"})
                 act_res = ipc_call({"cmd": "list_activity"})
                 media_res = ipc_call({"cmd": "media_status", "endpoint_id": self.selected_ep})
-                apps_res = ipc_call({"cmd": "list_apps", "endpoint_id": None})
-                sess_res = ipc_call({"cmd": "list_scrcpy_sessions"})
-                v4l2_res = ipc_call({"cmd": "list_v4l2_sinks"})
                 tel_res = ipc_call({"cmd": "telephony_status"})
                 contacts_res = ipc_call({"cmd": "list_contacts", "endpoint_id": None})
                 threads_res = ipc_call({"cmd": "list_sms_threads", "endpoint_id": self.selected_ep, "refresh": False})
@@ -1780,7 +1668,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 sync_res = ipc_call({"cmd": "sync_status"})
                 GLib.idle_add(
                     lambda: self._apply_snapshot(
-                        devs_res, notif_res, tx_res, act_res, media_res, apps_res, sess_res, v4l2_res,
+                        devs_res, notif_res, tx_res, act_res, media_res,
                         tel_res, contacts_res, threads_res, msgs_res, sync_res,
                     )
                     and False
@@ -1807,9 +1695,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         tx_res: dict[str, Any],
         act_res: dict[str, Any],
         media_res: dict[str, Any],
-        apps_res: dict[str, Any],
-        sess_res: dict[str, Any],
-        v4l2_res: dict[str, Any],
         tel_res: dict[str, Any],
         contacts_res: dict[str, Any],
         threads_res: dict[str, Any],
@@ -1830,7 +1715,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._update_media(media_res)
         self._update_notifications(notif_res.get("notifications", []))
         self._update_files(dev, tx_res.get("transfers", []))
-        self._update_apps_page(dev, apps_res, sess_res, v4l2_res)
         self._update_calls_page(dev, tel_res, contacts_res, threads_res, msgs_res)
         self._update_devices_page(dev)
 
@@ -1845,7 +1729,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 (self.ov_status_pill, long_txt),
                 (self.act_status_pill, short_txt),
                 (self.files_status_pill, short_txt),
-                (self.apps_status_pill, short_txt),
                 (self.calls_status_pill, short_txt),
             ):
                 pill.set_label(txt)
@@ -1853,7 +1736,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 pill.add_css_class("pb-pill-ok")
         else:
             txt = "● Offline" if dev else "● Not paired"
-            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill, self.apps_status_pill, self.calls_status_pill):
+            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill, self.calls_status_pill):
                 pill.set_label(txt)
                 pill.remove_css_class("pb-pill-ok")
                 pill.add_css_class("pb-pill-off")
@@ -2088,187 +1971,6 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             pb.set_fraction(1.0 if state == "completed" else max(0.0, min(1.0, done / total)))
             row.append(pb)
             self.transfers_card.append(row)
-
-    def _update_apps_page(
-        self,
-        dev: dict[str, Any] | None,
-        apps_res: dict[str, Any],
-        sess_res: dict[str, Any],
-        v4l2_res: dict[str, Any],
-    ) -> None:
-        if dev:
-            sm_on = bool(dev.get("capabilities", {}).get("screen_mirror"))
-            self.apps_warn_banner.set_visible(not sm_on)
-        else:
-            self.apps_warn_banner.set_visible(False)
-
-        loopback_loaded = bool(v4l2_res.get("loopback_loaded"))
-        sinks = v4l2_res.get("sinks", [])
-        v4l2_fp = (loopback_loaded, tuple((s.get("device_path"), s.get("label"), s.get("is_loopback")) for s in sinks))
-        if v4l2_fp != self._v4l2_fingerprint:
-            self._v4l2_fingerprint = v4l2_fp
-            labels = ["Preview window"]
-            values: list[str | None] = [None]
-            for s in sinks:
-                if s.get("is_loopback"):
-                    labels.append(f"{s['device_path']} ({s.get('label', 'loopback')})")
-                    values.append(s["device_path"])
-            self.v4l2_sink_values = values
-            self.cam_sink_dd.set_model(Gtk.StringList.new(labels))
-            if len(values) > 1:
-                self.cam_sink_dd.set_selected(1)
-            help_txt = v4l2_res.get("help")
-            if help_txt:
-                self.webcam_help_lbl.set_label(help_txt)
-            else:
-                self.webcam_help_lbl.set_label("v4l2loopback active — virtual webcam sinks ready.")
-
-        sessions = sess_res.get("sessions", [])
-        sess_fp = [(s.get("session_id"), s.get("pid"), s.get("label")) for s in sessions]
-        if sess_fp != self._sessions_fingerprint:
-            self._sessions_fingerprint = sess_fp
-            self._clear_box(self.sessions_box)
-            if not sessions:
-                none_lbl = Gtk.Label(label="No active scrcpy sessions.", xalign=0)
-                none_lbl.add_css_class("pb-muted")
-                self.sessions_box.append(none_lbl)
-            else:
-                for s in sessions:
-                    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                    row.add_css_class("pb-row-divider")
-                    info_txt = f"{s.get('label', 'scrcpy')}  ·  pid {s.get('pid')}  ·  {s.get('window_class') or s.get('target')}"
-                    lbl = Gtk.Label(label=info_txt, xalign=0)
-                    lbl.add_css_class("pb-title-sm")
-                    lbl.set_hexpand(True)
-                    lbl.set_ellipsize(Pango.EllipsizeMode.END)
-                    stop_btn = Gtk.Button(label="Stop")
-                    stop_btn.add_css_class("pb-btn")
-                    stop_btn.connect("clicked", lambda _b, sid=s["session_id"]: self._stop_scrcpy(sid))
-                    row.append(lbl)
-                    row.append(stop_btn)
-                    self.sessions_box.append(row)
-
-        apps = apps_res.get("apps", [])
-        apps_fp = tuple((a.get("package_name"), a.get("label"), a.get("icon_path")) for a in apps)
-        if apps_fp != self._apps_fingerprint:
-            self._apps_fingerprint = apps_fp
-            self.synced_apps = apps
-            self._render_apps_list()
-
-    def _render_apps_list(self) -> None:
-        query = self.app_search_entry.get_text().strip().lower() if hasattr(self, "app_search_entry") else ""
-        filtered = [
-            a for a in self.synced_apps
-            if not query or query in a.get("label", "").lower() or query in a.get("package_name", "").lower()
-        ]
-        self.apps_count_lbl.set_label(f"ANDROID APPS ({len(filtered)})")
-        self._clear_box(self.apps_list_card)
-
-        if not filtered:
-            msg = (
-                "No synced apps yet. Enable 'Screen mirror & apps' and click 'Sync apps'."
-                if not self.synced_apps
-                else "No apps match filter."
-            )
-            empty = Gtk.Label(label=msg, xalign=0)
-            empty.add_css_class("pb-muted")
-            empty.set_margin_top(20)
-            empty.set_margin_bottom(20)
-            empty.set_margin_start(20)
-            empty.set_margin_end(20)
-            self.apps_list_card.append(empty)
-            return
-
-        for idx, app in enumerate(filtered[:80]):
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            row.add_css_class("pb-pad-row")
-            if idx > 0:
-                row.add_css_class("pb-row-divider")
-
-            icon_path = app.get("icon_path")
-            if icon_path and os.path.isfile(icon_path):
-                img = Gtk.Image.new_from_file(icon_path)
-            else:
-                img = Gtk.Image.new_from_icon_name("phone-symbolic")
-            img.set_pixel_size(32)
-            row.append(img)
-
-            mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            mid.set_hexpand(True)
-            name_lbl = Gtk.Label(label=app.get("label", app["package_name"]), xalign=0)
-            name_lbl.add_css_class("pb-title-sm")
-            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            pkg_lbl = Gtk.Label(label=app["package_name"], xalign=0)
-            pkg_lbl.add_css_class("pb-mono")
-            pkg_lbl.add_css_class("pb-muted")
-            pkg_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            mid.append(name_lbl)
-            mid.append(pkg_lbl)
-            row.append(mid)
-
-            launch_btn = Gtk.Button(label="Launch")
-            launch_btn.add_css_class("pb-btn")
-            launch_btn.set_valign(Gtk.Align.CENTER)
-            launch_btn.connect(
-                "clicked",
-                lambda _b, pkg=app["package_name"]: self._on_launch_app_clicked(pkg),
-            )
-            row.append(launch_btn)
-            self.apps_list_card.append(row)
-
-    def _on_enable_screen_mirror(self, _btn: Gtk.Button) -> None:
-        dev = self._active_device()
-        if not dev:
-            return
-        self._run_ipc(
-            {
-                "cmd": "set_capability",
-                "endpoint_id": dev["endpoint_id"],
-                "capability": "screen_mirror",
-                "enabled": True,
-            },
-            lambda _r: self._show_toast("Enabled Screen mirror & apps") or self.refresh_all(),
-        )
-
-    def _on_sync_apps_clicked(self, _btn: Gtk.Button) -> None:
-        self._run_ipc(
-            {"cmd": "sync_apps", "endpoint_id": self.selected_ep},
-            lambda r: self._show_toast(r.get("message", "Synced")) or self.refresh_all(),
-        )
-
-    def _on_launch_app_clicked(self, pkg: str) -> None:
-        self._run_ipc(
-            {"cmd": "launch_app", "endpoint_id": self.selected_ep, "package_name": pkg},
-            lambda r: self._show_toast(r.get("message", "Launched")) or self.refresh_all(),
-        )
-
-    def _on_start_mirror_clicked(self, _btn: Gtk.Button) -> None:
-        self._run_ipc(
-            {"cmd": "start_mirror", "endpoint_id": self.selected_ep, "keep_awake": True},
-            lambda r: self._show_toast(r.get("message", "Mirror started")) or self.refresh_all(),
-        )
-
-    def _on_start_webcam_clicked(self, _btn: Gtk.Button) -> None:
-        facing = "front" if self.cam_facing_dd.get_selected() == 1 else "back"
-        sink_idx = int(self.cam_sink_dd.get_selected())
-        sink = self.v4l2_sink_values[sink_idx] if 0 <= sink_idx < len(self.v4l2_sink_values) else None
-        self._run_ipc(
-            {
-                "cmd": "start_webcam",
-                "endpoint_id": self.selected_ep,
-                "v4l2_sink": sink,
-                "facing": facing,
-                "camera_size": None,
-                "preview_window": sink is None,
-            },
-            lambda r: self._show_toast(r.get("message", "Webcam started")) or self.refresh_all(),
-        )
-
-    def _stop_scrcpy(self, session_id: str | None) -> None:
-        self._run_ipc(
-            {"cmd": "stop_scrcpy", "session_id": session_id},
-            lambda r: self._show_toast(r.get("message", "Stopped")) or self.refresh_all(),
-        )
 
     def _update_calls_page(
         self,

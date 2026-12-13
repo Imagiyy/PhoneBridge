@@ -500,14 +500,6 @@ fun PhoneBridgeApp(
                     onOpenNotifListener = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     },
-                    onRequestShizuku = {
-                        ShizukuClipboardHelper.requestPermission()
-                        feedback = if (ShizukuClipboardHelper.isShizukuRunning()) {
-                            "Requested Shizuku permission"
-                        } else {
-                            "Start Shizuku first for background clipboard"
-                        }
-                    },
                     onSyncClipboard = {
                         feedback = if (PhoneBridgeService.syncClipboardNow(context)) {
                             "Clipboard synced to PC"
@@ -587,15 +579,6 @@ fun PhoneBridgeApp(
                     onToggleCap = { id, cap, enabled ->
                         PhoneBridgeService.setCapability(id, cap, enabled) { res ->
                             res.onFailure { feedback = "Failed: ${it.message}" }
-                        }
-                    },
-                    onSyncApps = {
-                        feedback = "Syncing app catalog to PC..."
-                        PhoneBridgeService.syncApps(context) { res ->
-                            feedback = res.fold(
-                                onSuccess = { n -> "Synced $n Android apps to PC" },
-                                onFailure = { "App sync failed: ${it.message}" },
-                            )
                         }
                     },
                     onSyncContacts = {
@@ -968,7 +951,6 @@ private fun OverviewTab(
     onAssociateCdm: () -> Unit,
     onAllowNotifPerm: () -> Unit,
     onOpenNotifListener: () -> Unit,
-    onRequestShizuku: () -> Unit,
     onSyncClipboard: () -> Unit,
     onGrantCallsSms: () -> Unit,
     onSetAudioRouting: (String, String) -> Unit,
@@ -1127,18 +1109,6 @@ private fun OverviewTab(
                         onAction = onAllowNotifPerm,
                     )
                 }
-                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
-                PermissionRow(
-                    title = "Shizuku background clipboard",
-                    subtitle = when {
-                        state.shizukuGranted -> "Granted · background text + image sync active"
-                        state.shizukuRunning -> "Shizuku running · tap Grant to allow"
-                        else -> "Optional · enables background clipboard on Android 15+"
-                    },
-                    actionLabel = if (state.shizukuGranted) "Active" else "Grant",
-                    enabled = !state.shizukuGranted,
-                    onAction = onRequestShizuku,
-                )
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                 PermissionRow(
                     title = "Contacts & SMS permissions",
@@ -1959,7 +1929,6 @@ private fun DevicesTab(
     onPing: (String) -> Unit,
     onRevoke: (PeerInfo) -> Unit,
     onToggleCap: (String, String, Boolean) -> Unit,
-    onSyncApps: () -> Unit,
     onSyncContacts: () -> Unit,
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2069,28 +2038,6 @@ private fun DevicesTab(
                             subtitle = "Allowlisted commands only",
                             checked = peer.capabilities.remoteCommands,
                         ) { onToggleCap(peer.endpointId, "remote_commands", it) }
-                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
-                        CapabilityRow(
-                            title = "Screen mirror & apps",
-                            subtitle = "Launch Android apps & webcam on PC",
-                            checked = peer.capabilities.screenMirror,
-                        ) { onToggleCap(peer.endpointId, "screen_mirror", it) }
-                        if (peer.capabilities.screenMirror) {
-                            HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "Desktop app launcher icons",
-                                    fontSize = 13.sp,
-                                    color = BridgePalette.MutedInk,
-                                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                                )
-                                SubtleButton("Sync apps") { onSyncApps() }
-                            }
-                        }
                         HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                         CapabilityRow(
                             title = "Calls & Contacts",
