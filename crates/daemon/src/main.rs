@@ -5,12 +5,14 @@ mod clipboard_wayland;
 mod commands;
 mod daemon;
 mod doctor;
+mod fuse_mount;
 mod input_wayland;
 mod keystore;
 mod mirror;
 mod mpris;
 mod notifications;
 mod store;
+mod sync_service;
 mod telephony;
 
 use std::{path::PathBuf, sync::Arc};

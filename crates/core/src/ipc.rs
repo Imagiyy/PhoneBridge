@@ -135,6 +135,10 @@ pub enum IpcRequest {
         body: String,
     },
     Doctor,
+    MountPhone,
+    UnmountPhone,
+    SyncNow,
+    SyncStatus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -246,6 +250,15 @@ pub struct ActivityEntry {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SyncStatusInfo {
+    pub mounted: bool,
+    pub mountpoint: String,
+    pub last_sync_unix_ms: u64,
+    pub last_error: Option<String>,
+    pub camera_files_backed_up: usize,
+}
+
 /// Device summary returned in IPC responses.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceStatus {
@@ -331,6 +344,9 @@ pub enum IpcResponse {
     Doctor {
         checks: Vec<DoctorCheck>,
         summary: String,
+    },
+    SyncStatus {
+        status: SyncStatusInfo,
     },
     Ok {
         message: String,

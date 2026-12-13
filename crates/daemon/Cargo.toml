@@ -18,7 +18,10 @@ futures-util.workspace = true
 iroh.workspace = true
 nix.workspace = true
 oo7.workspace = true
+fuser = "0.19"
+hex = "0.4"
 phonebridge-core = { path = "../core" }
+phonebridge-sync = { path = "../sync" }
 qrcode.workspace = true
 rand.workspace = true
 rusqlite.workspace = true

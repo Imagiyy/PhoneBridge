@@ -64,6 +64,8 @@ message Envelope {
     FsManifest fs_manifest = 100;
     FsPullRequest fs_pull_request = 101;
     SyncChanged sync_changed = 102;
+    FsWriteRequest fs_write_request = 103;
+    FsWriteResponse fs_write_response = 104;
   }
 }
 
@@ -394,12 +396,18 @@ enum FsMutateKind {
   FS_MUTATE_UNLINK_TO_TRASH = 2;
   FS_MUTATE_RENAME = 3;
   FS_MUTATE_RMDIR = 4;
+  FS_MUTATE_TRUNCATE = 5;
+  FS_MUTATE_CREATE_FILE = 6;
+  FS_MUTATE_SET_TIMES = 7;
+  FS_MUTATE_SYNC_FILE = 8;
 }
 
 message FsMutateRequest {
   FsMutateKind kind = 1;
   string path = 2;
   string target_path = 3; // rename destination, relative
+  uint64 size = 4; // truncate target size
+  int64 mtime_ms = 5; // set-times target mtime
 }
 
 message FsMutateResponse {
@@ -428,6 +436,21 @@ message FsManifest {
 message FsPullRequest {
   FsRoot root = 1;
   string rel_path = 2;
+  // Optional destination rel_path for the offered file (sync root-relative).
+  // Empty means rel_path itself. Used to pull a remote file straight to a
+  // conflict-copy path.
+  string save_as = 3;
 }
 
 message SyncChanged {}
+
+message FsWriteRequest {
+  string path = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+
+message FsWriteResponse {
+  bool ok = 1;
+  string error = 2;
+}

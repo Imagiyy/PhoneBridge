@@ -20,7 +20,8 @@ use phonebridge_core::{
     clipboard::ClipboardGuard,
     ipc::{
         ActivityEntry, CallAudioTargetChoice, ContactInfo, DeviceStatus, DoctorCheck, IpcRequest,
-        IpcResponse, MediaSummary, PeerBattery, SmsMessageInfo, SmsThreadInfo, TelephonySnapshot,
+        IpcResponse, MediaSummary, PeerBattery, SmsMessageInfo, SmsThreadInfo, SyncStatusInfo,
+        TelephonySnapshot,
     },
     iroh_link::AcceptedConnection,
     pairing::now_unix_ms,
@@ -29,12 +30,12 @@ use phonebridge_core::{
         CallAudioTarget, ContactListRequest, FileAccept, FileDone, FindPhone, MediaCommand,
         MediaState, NotificationDismiss, NotificationReply, PairResponse, Ping, Pong,
         RemoteCommandList, RemoteCommandResult, SmsMessagesRequest, SmsSendRequest,
-        SmsThreadsRequest,
+        SmsThreadsRequest, SyncEntry as ProtoSyncEntry,
     },
     sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
-        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
-        stream_file_chunks,
+        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done,
+        build_file_offer_rel, stream_file_chunks,
     },
 };
 use qrcode::{Color, QrCode};
@@ -99,6 +100,13 @@ pub struct DaemonState {
     incoming_rx: Arc<Mutex<HashMap<String, (EndpointId, IncomingFileReceiver)>>>,
     pending_offers: Arc<Mutex<HashMap<String, oneshot::Sender<FileAccept>>>>,
     pending_done: Arc<Mutex<HashMap<String, oneshot::Sender<FileDone>>>>,
+    pending_fs: Mutex<HashMap<u64, oneshot::Sender<crate::sync_service::FsResponse>>>,
+    sync_db: Arc<std::sync::Mutex<phonebridge_sync::SyncDb>>,
+    sync_notify: Arc<tokio::sync::Notify>,
+    sync_status: RwLock<SyncStatusInfo>,
+    camera_manifest_latest: RwLock<Vec<ProtoSyncEntry>>,
+    phone_mount: Mutex<Option<crate::fuse_mount::MountHandle>>,
+    mount_suppressed: std::sync::atomic::AtomicBool,
     last_input_denied: Mutex<Option<Instant>>,
     next_msg_id: AtomicU64,
     next_link_gen: AtomicU64,
@@ -159,6 +167,10 @@ impl DaemonState {
                 }
             };
         let origin_id = format!("linux-{}", now_unix_ms());
+        let sync_db = Arc::new(std::sync::Mutex::new(phonebridge_sync::SyncDb::open(
+            &state_dir.join("sync.db"),
+            &identity.endpoint_id().to_string(),
+        )?));
 
         let state = Arc::new(Self {
             identity,
@@ -194,6 +206,13 @@ impl DaemonState {
             incoming_rx: Arc::new(Mutex::new(HashMap::new())),
             pending_offers: Arc::new(Mutex::new(HashMap::new())),
             pending_done: Arc::new(Mutex::new(HashMap::new())),
+            pending_fs: Mutex::new(HashMap::new()),
+            sync_db,
+            sync_notify: Arc::new(tokio::sync::Notify::new()),
+            sync_status: RwLock::new(SyncStatusInfo::default()),
+            camera_manifest_latest: RwLock::new(Vec::new()),
+            phone_mount: Mutex::new(None),
+            mount_suppressed: std::sync::atomic::AtomicBool::new(false),
             last_input_denied: Mutex::new(None),
             next_msg_id: AtomicU64::new(1),
             next_link_gen: AtomicU64::new(1),
@@ -292,6 +311,158 @@ impl DaemonState {
         self.node.endpoint_id()
     }
 
+    pub(crate) fn sync_root(&self) -> PathBuf {
+        // Dedicated sync folder, separate from the downloads/receive dir
+        // (which may be a project directory that must never be mirrored).
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.is_empty() {
+                return PathBuf::from(home).join("PhoneBridge-Sync");
+            }
+        }
+        self.downloads_dir.join("Sync")
+    }
+
+    pub(crate) fn camera_backup_dir(&self) -> PathBuf {
+        // downloads_dir is ~/Downloads/PhoneBridge; camera backup lives in
+        // ~/Pictures/PhoneBridge-Camera.
+        if let Some(home) = self
+            .downloads_dir
+            .parent()
+            .and_then(|p| p.parent())
+        {
+            return home.join("Pictures").join("PhoneBridge-Camera");
+        }
+        self.downloads_dir.join("camera-backup")
+    }
+
+    pub(crate) fn sync_db(&self) -> Arc<std::sync::Mutex<phonebridge_sync::SyncDb>> {
+        self.sync_db.clone()
+    }
+
+    pub(crate) fn sync_notify_ref(&self) -> Arc<tokio::sync::Notify> {
+        self.sync_notify.clone()
+    }
+
+    pub(crate) async fn camera_manifest_latest(&self) -> Vec<ProtoSyncEntry> {
+        self.camera_manifest_latest.read().await.clone()
+    }
+
+    pub(crate) async fn connected_fs_peer(&self) -> Option<EndpointId> {
+        for (peer_id, live) in self.peers.read().await.iter() {
+            if !live.link.is_alive() {
+                continue;
+            }
+            if let Ok(Some(dev)) = self.store.get(&peer_id.to_string()) {
+                if !dev.revoked && dev.capabilities.filesystem_mount {
+                    return Some(*peer_id);
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) async fn complete_fs(&self, reply_to: u64, resp: crate::sync_service::FsResponse) {
+        if let Some(tx) = self.pending_fs.lock().await.remove(&reply_to) {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub(crate) async fn wait_transfer(&self, tid: &str, timeout_secs: u64) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            {
+                let map = self.transfers.read().await;
+                match map.get(tid).map(|s| s.state.as_str()) {
+                    Some("completed") => return Ok(()),
+                    Some("failed") | Some("rejected") => {
+                        let err = map
+                            .get(tid)
+                            .and_then(|s| s.error.clone())
+                            .unwrap_or_else(|| "transfer failed".into());
+                        anyhow::bail!("transfer {tid}: {err}");
+                    }
+                    _ => {}
+                }
+            }
+            if Instant::now() > deadline {
+                anyhow::bail!("transfer {tid} timed out");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    pub(crate) fn phone_mount_slot(
+        &self,
+    ) -> &Mutex<Option<crate::fuse_mount::MountHandle>> {
+        &self.phone_mount
+    }
+
+    pub(crate) fn mount_suppressed_flag(&self) -> &std::sync::atomic::AtomicBool {
+        &self.mount_suppressed
+    }
+
+    pub(crate) async fn mount_phone(self: &Arc<Self>) -> Result<()> {
+        self.mount_suppressed.store(false, Ordering::Relaxed);
+        crate::fuse_mount::mount(self.clone()).await
+    }
+
+    pub(crate) async fn unmount_phone(self: &Arc<Self>) -> Result<()> {
+        self.mount_suppressed.store(true, Ordering::Relaxed);
+        crate::fuse_mount::unmount(self.clone()).await
+    }
+
+    pub(crate) async fn set_sync_error(&self, err: Option<String>) {
+        self.sync_status.write().await.last_error = err;
+    }
+
+    pub(crate) async fn touch_sync_status(&self, camera_files: usize) {
+        let mut st = self.sync_status.write().await;
+        st.last_sync_unix_ms = now_unix_ms();
+        st.camera_files_backed_up = camera_files;
+    }
+
+    pub(crate) async fn set_mount_status(&self, mounted: bool, mountpoint: String) {
+        let mut st = self.sync_status.write().await;
+        st.mounted = mounted;
+        st.mountpoint = mountpoint;
+    }
+
+    /// Sends an Fs/Sync request to the phone and awaits its response.
+    pub(crate) fn alloc_msg_id(&self) -> u64 {
+        self.next_msg_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Sends an Fs/Sync request to the phone and awaits its response.
+    pub(crate) async fn fs_request(
+        self: &Arc<Self>,
+        peer_id: EndpointId,
+        body: Body,
+        timeout_secs: u64,
+    ) -> Result<crate::sync_service::FsResponse> {
+        let link = self.get_or_connect_link(self, peer_id).await?;
+        let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending_fs.lock().await.insert(msg_id, tx);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id: msg_id,
+            reply_to: 0,
+            body: Some(body),
+        };
+        if let Err(err) = link.send_envelope(&env).await {
+            self.pending_fs.lock().await.remove(&msg_id);
+            return Err(err.into());
+        }
+        match tokio::time::timeout(Duration::from_secs(timeout_secs), rx).await {
+            Ok(Ok(resp)) => Ok(resp),
+            Ok(Err(_)) => Err(anyhow::anyhow!("fs response channel closed")),
+            Err(_) => {
+                self.pending_fs.lock().await.remove(&msg_id);
+                Err(anyhow::anyhow!("fs request timed out"))
+            }
+        }
+    }
+
     async fn record_activity(&self, kind: &str, summary: String) {
         let mut items = self.recent_activity.write().await;
         items.insert(
@@ -357,6 +528,9 @@ impl DaemonState {
             let ma_state = self.clone();
             tokio::spawn(async move { ma_state.media_audio_event_loop(rx).await });
         }
+
+        let sync_state = self.clone();
+        tokio::spawn(async move { crate::sync_service::sync_loop(sync_state).await });
 
         loop {
             let (stream, _) = listener.accept().await?;
@@ -1125,22 +1299,63 @@ impl DaemonState {
                 };
                 let _ = link.send_envelope(&res_env).await;
             }
+            Some(Body::FsListResponse(r)) => {
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::List(r)).await;
+            }
+            Some(Body::FsStatResponse(r)) => {
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Stat(r)).await;
+            }
+            Some(Body::FsReadResponse(r)) => {
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Read(r)).await;
+            }
+            Some(Body::FsMutateResponse(r)) => {
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Mutate(r)).await;
+            }
+            Some(Body::FsWriteResponse(r)) => {
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Write(r)).await;
+            }
+            Some(Body::FsManifest(r)) => {
+                if env.reply_to != 0 {
+                    self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Manifest(r)).await;
+                } else {
+                    // Unsolicited camera manifest broadcast from the phone.
+                    *self.camera_manifest_latest.write().await = r.entries.clone();
+                    self.sync_notify.notify_one();
+                }
+            }
+            Some(Body::SyncChanged(_)) => {
+                self.sync_notify.notify_one();
+            }
             Some(Body::FileOffer(offer)) => {
                 let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                if !dev.capabilities.file_transfer {
+                let cap_ok = if offer.rel_path.is_empty() {
+                    dev.capabilities.file_transfer
+                } else {
+                    dev.capabilities.filesystem_mount
+                };
+                if !cap_ok {
                     let reject = build_file_accept(
                         msg_id,
                         env.id,
                         offer.transfer_id,
                         false,
                         0,
-                        "file_transfer capability is disabled on laptop".into(),
+                        "required capability is disabled on laptop".into(),
                     );
                     let _ = link.send_envelope(&reject).await;
                     return;
                 }
+                let mut offer = offer;
+                let dest_dir = if let Some(stripped) = offer.rel_path.strip_prefix("camera/") {
+                    offer.rel_path = stripped.to_string();
+                    self.camera_backup_dir()
+                } else if offer.rel_path.is_empty() {
+                    self.downloads_dir.clone()
+                } else {
+                    self.sync_root()
+                };
 
-                match IncomingFileReceiver::prepare(&self.downloads_dir, &offer) {
+                match IncomingFileReceiver::prepare(&dest_dir, &offer) {
                     Ok((rx, resume_offset)) => {
                         let status = TransferStatus {
                             transfer_id: offer.transfer_id.clone(),
@@ -1415,7 +1630,7 @@ impl DaemonState {
         }
     }
 
-    async fn get_or_connect_link(
+    pub(crate) async fn get_or_connect_link(
         &self,
         state: &Arc<Self>,
         peer_id: EndpointId,
@@ -1516,6 +1731,15 @@ impl DaemonState {
         peer_id: EndpointId,
         path: PathBuf,
     ) -> Result<String> {
+        Self::start_file_send_rel(state, peer_id, path, String::new()).await
+    }
+
+    pub(crate) async fn start_file_send_rel(
+        state: Arc<Self>,
+        peer_id: EndpointId,
+        path: PathBuf,
+        rel_path: String,
+    ) -> Result<String> {
         let dev = state
             .store
             .get(&peer_id.to_string())?
@@ -1523,14 +1747,19 @@ impl DaemonState {
         if dev.revoked {
             anyhow::bail!("device is revoked");
         }
-        if !dev.capabilities.file_transfer {
-            anyhow::bail!("file_transfer capability is disabled for {}", dev.name);
+        let cap_ok = if rel_path.is_empty() {
+            dev.capabilities.file_transfer
+        } else {
+            dev.capabilities.filesystem_mount
+        };
+        if !cap_ok {
+            anyhow::bail!("required capability is disabled for {}", dev.name);
         }
 
         let transfer_id = format!("tx-{}", now_unix_ms());
         let msg_id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
         let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer(transfer_id.clone(), &path, msg_id)?;
+            build_file_offer_rel(transfer_id.clone(), &path, &rel_path, msg_id)?;
         let link = state.get_or_connect_link(&state, peer_id).await?;
 
         state.transfers.write().await.insert(
@@ -2390,6 +2619,26 @@ impl DaemonState {
             IpcRequest::Doctor => {
                 let (checks, summary) = run_doctor(state).await;
                 IpcResponse::Doctor { checks, summary }
+            }
+            IpcRequest::MountPhone => {
+                match crate::sync_service::mount_phone(state.clone()).await {
+                    Ok(()) => IpcResponse::Ok { message: "phone mounted".into() },
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::UnmountPhone => {
+                match crate::sync_service::unmount_phone(state.clone()).await {
+                    Ok(()) => IpcResponse::Ok { message: "phone unmounted".into() },
+                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                }
+            }
+            IpcRequest::SyncNow => {
+                state.sync_notify.notify_one();
+                IpcResponse::Ok { message: "sync triggered".into() }
+            }
+            IpcRequest::SyncStatus => {
+                let status = state.sync_status.read().await.clone();
+                IpcResponse::SyncStatus { status }
             }
         }
     }

@@ -11,7 +11,7 @@ pub mod db;
 
 use std::collections::{BTreeMap, HashMap};
 
-pub use db::{SyncDb, join_rel, scan_dir};
+pub use db::{SyncDb, join_rel, scan_dir, scan_dir_with_cache};
 
 /// Stable per-device identifier used as version-vector keys.
 pub type DeviceId = String;

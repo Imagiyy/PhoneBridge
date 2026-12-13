@@ -23,16 +23,30 @@ pub fn is_skipped_dir(name: &str) -> bool {
 /// Recursively scans `root`, returning one entry per regular file with its
 /// BLAKE3 hash. Skips sync-internal directories and symlinks.
 pub fn scan_dir(root: &Path) -> Result<Vec<ScanEntry>> {
+    scan_dir_with_cache(root, &HashMap::new())
+}
+
+/// Like [`scan_dir`], but reuses hashes from `known` records when size and
+/// mtime are unchanged — avoids re-hashing large trees every cycle.
+pub fn scan_dir_with_cache(
+    root: &Path,
+    known: &HashMap<String, crate::FileRecord>,
+) -> Result<Vec<ScanEntry>> {
     let mut out = Vec::new();
     if !root.exists() {
         return Ok(out);
     }
-    scan_into(root, root, &mut out)?;
+    scan_into(root, root, known, &mut out)?;
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
 
-fn scan_into(root: &Path, dir: &Path, out: &mut Vec<ScanEntry>) -> Result<()> {
+fn scan_into(
+    root: &Path,
+    dir: &Path,
+    known: &HashMap<String, crate::FileRecord>,
+    out: &mut Vec<ScanEntry>,
+) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
@@ -45,7 +59,12 @@ fn scan_into(root: &Path, dir: &Path, out: &mut Vec<ScanEntry>) -> Result<()> {
             if is_skipped_dir(&name) {
                 continue;
             }
-            scan_into(root, &path, out)?;
+            // Build/VCS internals are never synced (the desktop sync root may
+            // coincide with a project directory).
+            if name == "target" || name == ".git" || name == ".gradle" {
+                continue;
+            }
+            scan_into(root, &path, known, out)?;
         } else if ft.is_file() {
             let meta = entry.metadata()?;
             let rel = path
@@ -61,11 +80,17 @@ fn scan_into(root: &Path, dir: &Path, out: &mut Vec<ScanEntry>) -> Result<()> {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
+            let blake3 = match known.get(&rel) {
+                Some(rec) if rec.size == meta.len() && rec.mtime_ms == mtime_ms && !rec.blake3.is_empty() => {
+                    rec.blake3.clone()
+                }
+                _ => hash_file(&path)?,
+            };
             out.push(ScanEntry {
                 rel_path: rel,
                 size: meta.len(),
                 mtime_ms,
-                blake3: hash_file(&path)?,
+                blake3,
             });
         }
     }
@@ -111,6 +136,12 @@ impl SyncDb {
              CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS camera_entries (
+                name TEXT PRIMARY KEY,
+                size INTEGER NOT NULL,
+                mtime_ms INTEGER NOT NULL,
+                blake3 TEXT NOT NULL DEFAULT ''
              );",
         )?;
         conn.execute(
@@ -169,6 +200,37 @@ impl SyncDb {
                 vector_json,
                 rec.tombstone as i64
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Camera backup index: display name -> (size, mtime_ms, blake3 hex).
+    pub fn camera_index(&self) -> Result<HashMap<String, (u64, i64, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, size, mtime_ms, blake3 FROM camera_entries")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1),
+                row.get::<_, i64>(2),
+                row.get::<_, String>(3),
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (name, size, mtime_ms, blake3) = row?;
+            out.insert(name, (size? as u64, mtime_ms?, blake3?));
+        }
+        Ok(out)
+    }
+
+    pub fn camera_upsert(&self, name: &str, size: u64, mtime_ms: i64, blake3: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO camera_entries(name, size, mtime_ms, blake3) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(name) DO UPDATE SET
+                size=excluded.size, mtime_ms=excluded.mtime_ms, blake3=excluded.blake3",
+            params![name, size as i64, mtime_ms, blake3],
         )?;
         Ok(())
     }

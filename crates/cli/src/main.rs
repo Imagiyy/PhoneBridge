@@ -164,6 +164,14 @@ enum Commands {
     },
     /// Run system health diagnostics across PipeWire, BlueZ, Wayland, Notifications, and scrcpy
     Doctor,
+    /// Mount the phone's sync folder at ~/PhoneBridge (FUSE)
+    Mount,
+    /// Unmount the phone folder
+    Unmount,
+    /// Trigger a folder sync cycle now
+    SyncNow,
+    /// Show folder sync + mount status
+    SyncStatus,
 }
 
 fn default_socket_path() -> PathBuf {
@@ -402,6 +410,14 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                 println!("  [{dir}] {}", m.body);
             }
         }
+        IpcResponse::SyncStatus { status } => {
+            println!("Mounted: {} ({})", status.mounted, status.mountpoint);
+            println!("Last sync: {}", status.last_sync_unix_ms);
+            println!("Camera files backed up: {}", status.camera_files_backed_up);
+            if let Some(err) = &status.last_error {
+                println!("Last error: {err}");
+            }
+        }
         IpcResponse::Doctor { checks, summary } => {
             println!("PhoneBridge Doctor — {summary}\n");
             for c in checks {
@@ -598,6 +614,10 @@ async fn main() -> Result<()> {
             }
         },
         Commands::Doctor => IpcRequest::Doctor,
+        Commands::Mount => IpcRequest::MountPhone,
+        Commands::Unmount => IpcRequest::UnmountPhone,
+        Commands::SyncNow => IpcRequest::SyncNow,
+        Commands::SyncStatus => IpcRequest::SyncStatus,
     };
 
     let resp = send_ipc(&sock, &req).await?;
