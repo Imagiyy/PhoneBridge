@@ -1006,16 +1006,22 @@ impl DaemonState {
             }
             Some(Body::NotificationPost(post)) if dev.capabilities.notifications => {
                 if let Some(ref bridge) = self.notifications {
-                    if let Err(err) = bridge.post_from_phone(&peer_str, &dev.name, &post).await {
-                        warn!("failed to post notification: {err}");
-                    } else {
-                        let app = if post.app_name.is_empty() {
-                            "Phone".to_string()
-                        } else {
-                            post.app_name.clone()
-                        };
-                        self.record_activity("notification", format!("Notification from {app}"))
-                            .await;
+                    match bridge.post_from_phone(&peer_str, &dev.name, &post).await {
+                        Err(err) => {
+                            warn!("failed to post notification: {err}");
+                        }
+                        Ok(false) => {
+                            // Exact duplicate re-sync; already recorded once.
+                        }
+                        Ok(true) => {
+                            let app = if post.app_name.is_empty() {
+                                "Phone".to_string()
+                            } else {
+                                post.app_name.clone()
+                            };
+                            self.record_activity("notification", format!("Notification from {app}"))
+                                .await;
+                        }
                     }
                 }
             }

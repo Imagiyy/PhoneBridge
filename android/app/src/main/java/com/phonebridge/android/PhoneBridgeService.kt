@@ -322,6 +322,7 @@ class PhoneBridgeService : Service() {
             postedAtMs: Long,
             canReply: Boolean,
             isOngoing: Boolean,
+            context: Context? = null,
         ) {
             val summary = SyncedNotifSummary(notifId, appName, title, text)
             val prev = _uiState.value.recentNotifications.filterNot { it.notifId == notifId }
@@ -329,15 +330,51 @@ class PhoneBridgeService : Service() {
                 recentNotifications = (listOf(summary) + prev).take(15),
             )
             val core = coreInstance ?: return
+            // Forward each distinct notification exactly once. Re-syncs of the
+            // whole shade (listener connect, service start, peer connect) must
+            // not re-notify the PC with everything already mirrored.
+            if (context != null) {
+                val dedupKey = "$notifId|$postedAtMs|${title.hashCode()}|${text.hashCode()}"
+                if (!markForwarded(context, dedupKey)) return
+            }
             CoroutineScope(Dispatchers.IO).launch {
                 core.postNotification(notifId, appName, title, text, postedAtMs, canReply, isOngoing)
             }
         }
 
-        fun dismissNotification(notifId: String) {
+        private val forwardedLock = Any()
+
+        /** Returns true if [key] was newly recorded, false if already forwarded. */
+        private fun markForwarded(context: Context, key: String): Boolean {
+            synchronized(forwardedLock) {
+                val prefs = context.getSharedPreferences("forwarded_notifs", Context.MODE_PRIVATE)
+                val set = (prefs.getStringSet("keys", emptySet()) ?: emptySet()).toMutableSet()
+                if (key in set) return false
+                set.add(key)
+                if (set.size > 300) {
+                    set.clear()
+                    set.add(key)
+                }
+                prefs.edit().putStringSet("keys", set).apply()
+                return true
+            }
+        }
+
+        private fun clearForwarded(context: Context, notifId: String) {
+            synchronized(forwardedLock) {
+                val prefs = context.getSharedPreferences("forwarded_notifs", Context.MODE_PRIVATE)
+                val set = (prefs.getStringSet("keys", emptySet()) ?: emptySet())
+                    .filterNot { it.startsWith("$notifId|") }
+                    .toMutableSet()
+                prefs.edit().putStringSet("keys", set).apply()
+            }
+        }
+
+        fun dismissNotification(notifId: String, context: Context? = null) {
             _uiState.value = _uiState.value.copy(
                 recentNotifications = _uiState.value.recentNotifications.filterNot { it.notifId == notifId },
             )
+            if (context != null) clearForwarded(context, notifId)
             val core = coreInstance ?: return
             CoroutineScope(Dispatchers.IO).launch {
                 core.dismissNotification(notifId)

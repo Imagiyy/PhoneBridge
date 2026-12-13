@@ -83,7 +83,7 @@ impl NotificationBridge {
         endpoint_id: &str,
         device_name: &str,
         post: &NotificationPost,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let key = (endpoint_id.to_string(), post.notif_id.clone());
         let replace_id = self
             .maps
@@ -93,6 +93,21 @@ impl NotificationBridge {
             .get(&key)
             .copied()
             .unwrap_or(0);
+
+        // Safety net against re-syncs from the phone: an exact duplicate of a
+        // notification already recorded must not popup again.
+        {
+            let recent = self.recent.read().await;
+            if recent.iter().any(|n| {
+                n.endpoint_id == endpoint_id
+                    && n.notif_id == post.notif_id
+                    && n.posted_at_ms == post.posted_at_ms
+                    && n.title == post.title
+                    && n.text == post.text
+            }) {
+                return Ok(false);
+            }
+        }
 
         let summary = if post.app_name.is_empty() {
             format!("{device_name}: {}", post.title)
@@ -166,7 +181,7 @@ impl NotificationBridge {
                 warn!("desktop notification proxy unavailable (stored for GUI): {err}");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Shows an informational local desktop notification (e.g. completed file transfer).

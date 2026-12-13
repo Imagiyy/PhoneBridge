@@ -212,7 +212,9 @@ fun PhoneBridgeApp(
                             ComponentName(context, PhoneBridgeNotificationListener::class.java),
                         )
                     }
-                    PhoneBridgeNotificationListener.syncNow()
+                    // No syncNow() here: opening the app must not re-mirror the
+                    // whole shade. New notifications arrive via the listener;
+                    // already-forwarded ones are deduped in postNotification.
                 }
                 PhoneBridgeService.refreshState()
             } else if (event == Lifecycle.Event.ON_PAUSE) {

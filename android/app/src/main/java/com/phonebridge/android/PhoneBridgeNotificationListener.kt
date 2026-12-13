@@ -167,6 +167,7 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
             postedAtMs = item.postTime,
             canReply = replyCapable,
             isOngoing = item.isOngoing,
+            context = applicationContext,
         )
     }
 
@@ -174,7 +175,7 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
         val item = sbn ?: return
         if (item.packageName == packageName) return
         replyActions.remove(item.key)
-        PhoneBridgeService.dismissNotification(item.key)
+        PhoneBridgeService.dismissNotification(item.key, applicationContext)
     }
 
     private fun extractReplyAction(notif: Notification): ReplyAction? {
