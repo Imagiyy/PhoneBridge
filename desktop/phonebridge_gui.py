@@ -1593,6 +1593,36 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         dev_card.append(d_revoke)
         left_col.append(dev_card)
 
+        # Mount & sync card
+        mount_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        mount_card.add_css_class("pb-card")
+        mount_card.add_css_class("pb-pad-recv")
+        mount_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        mount_left.set_hexpand(True)
+        m_hdr = Gtk.Label(label="PHONE FOLDER MOUNT & SYNC", xalign=0)
+        m_hdr.add_css_class("pb-micro-label")
+        self.sync_status_lbl = Gtk.Label(label="Not mounted", xalign=0)
+        self.sync_status_lbl.add_css_class("pb-muted")
+        mount_left.append(m_hdr)
+        mount_left.append(self.sync_status_lbl)
+        mount_card.append(mount_left)
+        mount_btn = Gtk.Button(label="Mount")
+        mount_btn.add_css_class("pb-btn-accent")
+        mount_btn.set_valign(Gtk.Align.CENTER)
+        mount_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "mount_phone"}, lambda r: self._show_toast(r.get("message", "Mount failed")) or self.refresh_all()))
+        unmount_btn = Gtk.Button(label="Unmount")
+        unmount_btn.add_css_class("pb-btn")
+        unmount_btn.set_valign(Gtk.Align.CENTER)
+        unmount_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "unmount_phone"}, lambda r: self._show_toast(r.get("message", "Unmount failed")) or self.refresh_all()))
+        syncnow_btn = Gtk.Button(label="Sync now")
+        syncnow_btn.add_css_class("pb-btn")
+        syncnow_btn.set_valign(Gtk.Align.CENTER)
+        syncnow_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "sync_now"}, lambda r: self._show_toast(r.get("message", "Sync triggered")) or self.refresh_all()))
+        mount_card.append(mount_btn)
+        mount_card.append(unmount_btn)
+        mount_card.append(syncnow_btn)
+        left_col.append(mount_card)
+
         # Capabilities card
         caps_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         caps_card.add_css_class("pb-card")
@@ -1609,6 +1639,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             ("screen_mirror", "Screen mirror & apps", "Launch Android apps & webcam"),
             ("calls", "Calls & Contacts", "Place/answer calls & caller names"),
             ("sms", "SMS messaging", "Read threads & send standard SMS"),
+            ("filesystem_mount", "Filesystem mount & sync", "Mount phone folder + two-way folder sync"),
         ]
         self.cap_switches: dict[str, Gtk.Switch] = {}
         for idx, (key, title_txt, sub_txt) in enumerate(cap_specs):
@@ -1746,10 +1777,11 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                     if self.selected_sms_thread_id is not None
                     else {"type": "sms_messages", "thread_id": -1, "messages": []}
                 )
+                sync_res = ipc_call({"cmd": "sync_status"})
                 GLib.idle_add(
                     lambda: self._apply_snapshot(
                         devs_res, notif_res, tx_res, act_res, media_res, apps_res, sess_res, v4l2_res,
-                        tel_res, contacts_res, threads_res, msgs_res,
+                        tel_res, contacts_res, threads_res, msgs_res, sync_res,
                     )
                     and False
                 )
@@ -1782,7 +1814,9 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         contacts_res: dict[str, Any],
         threads_res: dict[str, Any],
         msgs_res: dict[str, Any],
+        sync_res: dict[str, Any] | None = None,
     ) -> None:
+        self._sync_status = sync_res.get("status") if sync_res and sync_res.get("type") == "sync_status" else None
         if devs_res.get("type") == "devices":
             self.devices = devs_res.get("devices", [])
         active_list = [d for d in self.devices if not d.get("revoked")]
@@ -2512,6 +2546,18 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         )
 
     def _update_devices_page(self, dev: dict[str, Any] | None) -> None:
+        status = getattr(self, "_sync_status", None)
+        if status:
+            last_ms = status.get("last_sync_unix_ms") or 0
+            last_txt = format_age(int(last_ms)) if last_ms else "never"
+            cam = status.get("camera_files_backed_up", 0)
+            if status.get("mounted"):
+                txt = f"Mounted at {status.get('mountpoint', '')} · synced {last_txt} · {cam} camera photos · folder ~/PhoneBridge-Sync"
+            else:
+                txt = f"Not mounted · last synced {last_txt} · {cam} camera photos · folder ~/PhoneBridge-Sync"
+            if status.get("last_error"):
+                txt += f" · error: {status['last_error']}"
+            self.sync_status_lbl.set_label(txt)
         self._updating_switches = True
         try:
             if dev:
