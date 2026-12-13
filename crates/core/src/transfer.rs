@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Link, PROTOCOL_VERSION,
     proto::{Body, Envelope, FileAccept, FileChunk, FileDone, FileOffer},
-    sanitize::{sanitize_filename, unique_dest_path},
+    sanitize::{sanitize_filename, sanitize_rel_path, unique_dest_path},
 };
 
 /// Chunk size for file streaming (64 KiB keeps control envelopes responsive).
@@ -36,6 +36,8 @@ struct PartMeta {
     file_name: String,
     total_bytes: u64,
     expected_blake3: String,
+    #[serde(default)]
+    rel_path: String,
 }
 
 /// Computes the 32-byte BLAKE3 hash of a local file.
@@ -57,6 +59,10 @@ pub fn compute_blake3_file(path: &Path) -> Result<([u8; 32], u64)> {
 /// Manages an incoming resumable file transfer backed by `.part` + `.meta.json`.
 pub struct IncomingFileReceiver {
     dest_dir: PathBuf,
+    /// Subdirectory of `dest_dir` for relative-path (sync) transfers.
+    dest_subdir: PathBuf,
+    /// True when the offer carried an exact `rel_path` (overwrite in place).
+    exact: bool,
     part_path: PathBuf,
     meta_path: PathBuf,
     file: File,
@@ -81,8 +87,31 @@ impl IncomingFileReceiver {
         fs::create_dir_all(&partial_dir)?;
 
         let expected_hex = hex::encode(expected_hash);
-        // Resume key uses the expected BLAKE3 hash + sanitized filename so re-sent interrupted files resume even with a new transfer_id.
-        let key = format!("{expected_hex}_{safe_name}");
+        // Relative-path (sync) transfers land at an exact nested destination;
+        // legacy offers keep the flat, non-clobbering behaviour.
+        let (dest_subdir, exact, resume_key) = if offer.rel_path.is_empty() {
+            (
+                dest_dir.to_path_buf(),
+                false,
+                format!("{expected_hex}_{safe_name}"),
+            )
+        } else {
+            let rel = sanitize_rel_path(&offer.rel_path).map_err(anyhow::Error::msg)?;
+            let parent = rel.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let subdir = if parent.as_os_str().is_empty() {
+                dest_dir.to_path_buf()
+            } else {
+                dest_dir.join(parent)
+            };
+            let rel_digest = hex::encode(blake3::hash(offer.rel_path.as_bytes()).as_bytes()[..8].to_vec());
+            (
+                subdir,
+                true,
+                format!("{}_rel{rel_digest}", &expected_hex[..16]),
+            )
+        };
+        // Resume key uses the expected BLAKE3 hash (+ rel path) so re-sent interrupted files resume even with a new transfer_id.
+        let key = resume_key;
         let part_path = partial_dir.join(format!("{key}.part"));
         let meta_path = partial_dir.join(format!("{key}.meta.json"));
 
@@ -93,6 +122,7 @@ impl IncomingFileReceiver {
                     let len = fs::metadata(&part_path)?.len();
                     if meta.expected_blake3 == expected_hex
                         && meta.total_bytes == offer.total_bytes
+                        && meta.rel_path == offer.rel_path
                         && len <= offer.total_bytes
                     {
                         resume_offset = len;
@@ -107,6 +137,7 @@ impl IncomingFileReceiver {
                 file_name: safe_name.clone(),
                 total_bytes: offer.total_bytes,
                 expected_blake3: expected_hex,
+                rel_path: offer.rel_path.clone(),
             };
             fs::write(&meta_path, serde_json::to_vec(&meta)?)?;
         }
@@ -124,6 +155,8 @@ impl IncomingFileReceiver {
         Ok((
             Self {
                 dest_dir: dest_dir.to_path_buf(),
+                dest_subdir,
+                exact,
                 part_path,
                 meta_path,
                 file,
@@ -185,7 +218,16 @@ impl IncomingFileReceiver {
             bail!("BLAKE3 verification failed");
         }
 
-        let final_path = unique_dest_path(&self.dest_dir, &self.safe_name);
+        let final_path = if self.exact {
+            fs::create_dir_all(&self.dest_subdir)?;
+            let p = self.dest_subdir.join(&self.safe_name);
+            if p.is_dir() {
+                bail!("destination is a directory: {}", p.display());
+            }
+            p
+        } else {
+            unique_dest_path(&self.dest_dir, &self.safe_name)
+        };
         fs::rename(&self.part_path, &final_path)?;
         let _ = fs::remove_file(&self.meta_path);
         Ok((final_path, actual_hash))
@@ -233,6 +275,20 @@ where
 
 /// Builds a [`FileOffer`] envelope for `path`.
 pub fn build_file_offer(transfer_id: String, path: &Path, msg_id: u64) -> Result<(Envelope, [u8; 32], u64, String)> {
+    build_file_offer_rel(transfer_id, path, "", msg_id)
+}
+
+/// Builds a [`FileOffer`] envelope carrying an exact destination `rel_path`
+/// (relative to the receiver's transfer root) for sync transfers.
+pub fn build_file_offer_rel(
+    transfer_id: String,
+    path: &Path,
+    rel_path: &str,
+    msg_id: u64,
+) -> Result<(Envelope, [u8; 32], u64, String)> {
+    if !rel_path.is_empty() {
+        sanitize_rel_path(rel_path).map_err(anyhow::Error::msg)?;
+    }
     let raw_name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -248,6 +304,7 @@ pub fn build_file_offer(transfer_id: String, path: &Path, msg_id: u64) -> Result
             file_name: safe_name.clone(),
             total_bytes,
             blake3_hash: hash.to_vec(),
+            rel_path: rel_path.to_string(),
         })),
     };
     Ok((env, hash, total_bytes, safe_name))
@@ -314,6 +371,7 @@ mod tests {
             file_name: "../sample.bin".into(),
             total_bytes: total,
             blake3_hash: hash.to_vec(),
+            rel_path: String::new(),
         };
         let (mut rx1, off1) = IncomingFileReceiver::prepare(dst_dir.path(), &offer1).unwrap();
         assert_eq!(off1, 0);
@@ -325,6 +383,7 @@ mod tests {
             file_name: "sample.bin".into(),
             total_bytes: total,
             blake3_hash: hash.to_vec(),
+            rel_path: String::new(),
         };
         let (mut rx2, off2) = IncomingFileReceiver::prepare(dst_dir.path(), &offer2).unwrap();
         assert_eq!(off2, 65_536);
@@ -332,6 +391,42 @@ mod tests {
         let (saved, verified) = rx2.finalize().unwrap();
         assert_eq!(verified, hash);
         assert_eq!(fs::read(saved).unwrap(), payload);
+    }
+
+    #[test]
+    fn rel_path_transfer_lands_at_exact_nested_path_and_overwrites() {
+        let dst_dir = tempfile::tempdir().unwrap();
+        let payload = b"hello sync".to_vec();
+        let hash = blake3::hash(&payload);
+        let offer = FileOffer {
+            transfer_id: "t9".into(),
+            file_name: "note.txt".into(),
+            total_bytes: payload.len() as u64,
+            blake3_hash: hash.as_bytes().to_vec(),
+            rel_path: "sub/dir/note.txt".into(),
+        };
+        let (mut rx, off) = IncomingFileReceiver::prepare(dst_dir.path(), &offer).unwrap();
+        assert_eq!(off, 0);
+        rx.write_chunk(0, &payload).unwrap();
+        let (saved, _) = rx.finalize().unwrap();
+        assert_eq!(saved, dst_dir.path().join("sub/dir/note.txt"));
+        assert_eq!(fs::read(&saved).unwrap(), payload);
+
+        // Second transfer to the same exact path overwrites in place.
+        let payload2 = b"v2".to_vec();
+        let hash2 = blake3::hash(&payload2);
+        let offer2 = FileOffer {
+            transfer_id: "t10".into(),
+            file_name: "note.txt".into(),
+            total_bytes: payload2.len() as u64,
+            blake3_hash: hash2.as_bytes().to_vec(),
+            rel_path: "sub/dir/note.txt".into(),
+        };
+        let (mut rx2, _) = IncomingFileReceiver::prepare(dst_dir.path(), &offer2).unwrap();
+        rx2.write_chunk(0, &payload2).unwrap();
+        let (saved2, _) = rx2.finalize().unwrap();
+        assert_eq!(saved2, saved);
+        assert_eq!(fs::read(&saved2).unwrap(), payload2);
     }
 }
 

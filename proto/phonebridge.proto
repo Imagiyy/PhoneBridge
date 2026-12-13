@@ -51,6 +51,19 @@ message Envelope {
     CallAudioRouteRequest call_audio_route_request = 88;
     AudioRoutingState audio_routing_state = 89;
     AudioRoutingSetRequest audio_routing_set_request = 90;
+
+    FsListRequest fs_list_request = 91;
+    FsListResponse fs_list_response = 92;
+    FsStatRequest fs_stat_request = 93;
+    FsStatResponse fs_stat_response = 94;
+    FsReadRequest fs_read_request = 95;
+    FsReadResponse fs_read_response = 96;
+    FsMutateRequest fs_mutate_request = 97;
+    FsMutateResponse fs_mutate_response = 98;
+    FsManifestRequest fs_manifest_request = 99;
+    FsManifest fs_manifest = 100;
+    FsPullRequest fs_pull_request = 101;
+    SyncChanged sync_changed = 102;
   }
 }
 
@@ -124,6 +137,9 @@ message FileOffer {
   string file_name = 2;
   uint64 total_bytes = 3;
   bytes blake3_hash = 4;
+  // Optional destination path relative to the receiver's transfer root
+  // ("/"-separated, sanitised). Empty keeps legacy flat-file behaviour.
+  string rel_path = 5;
 }
 
 message FileAccept {
@@ -323,3 +339,95 @@ message AudioRoutingSetRequest {
   AudioStreamKind stream = 1;
   CallAudioTarget target = 2;
 }
+
+// --- Phase 6: remote filesystem + folder sync ---
+
+enum FsRoot {
+  FS_ROOT_UNSPECIFIED = 0;
+  FS_ROOT_SYNC = 1;
+  FS_ROOT_CAMERA = 2;
+}
+
+message FsListRequest {
+  string path = 1; // relative to sync root, "" = root
+}
+
+message FsEntry {
+  string name = 1;
+  bool is_dir = 2;
+  uint64 size = 3;
+  int64 mtime_ms = 4;
+}
+
+message FsListResponse {
+  repeated FsEntry entries = 1;
+  string error = 2;
+}
+
+message FsStatRequest {
+  string path = 1;
+}
+
+message FsStatResponse {
+  bool exists = 1;
+  bool is_dir = 2;
+  uint64 size = 3;
+  int64 mtime_ms = 4;
+  string error = 5;
+}
+
+message FsReadRequest {
+  string path = 1;
+  uint64 offset = 2;
+  uint64 length = 3;
+}
+
+message FsReadResponse {
+  bytes data = 1;
+  bool eof = 2;
+  string error = 3;
+}
+
+enum FsMutateKind {
+  FS_MUTATE_KIND_UNSPECIFIED = 0;
+  FS_MUTATE_MKDIR = 1;
+  FS_MUTATE_UNLINK_TO_TRASH = 2;
+  FS_MUTATE_RENAME = 3;
+  FS_MUTATE_RMDIR = 4;
+}
+
+message FsMutateRequest {
+  FsMutateKind kind = 1;
+  string path = 2;
+  string target_path = 3; // rename destination, relative
+}
+
+message FsMutateResponse {
+  bool ok = 1;
+  string error = 2;
+}
+
+message SyncEntry {
+  string rel_path = 1;
+  uint64 size = 2;
+  int64 mtime_ms = 3;
+  bytes blake3 = 4;
+  map<string, uint64> vector = 5;
+  bool tombstone = 6;
+}
+
+message FsManifestRequest {
+  FsRoot root = 1;
+}
+
+message FsManifest {
+  FsRoot root = 1;
+  repeated SyncEntry entries = 2;
+}
+
+message FsPullRequest {
+  FsRoot root = 1;
+  string rel_path = 2;
+}
+
+message SyncChanged {}

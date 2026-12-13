@@ -5,5 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+hex = "0.4"
+rusqlite.workspace = true
+serde_json.workspace = true
 
-
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"

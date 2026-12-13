@@ -147,6 +147,39 @@ pub fn sanitize_filename(raw: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
+/// Sanitizes a remote relative path (`/`-separated, no leading slash) into a
+/// safe nested relative path. Rejects traversal (`..`), absolute paths, and
+/// empty results. Used to jail sync/FUSE paths under a transfer root.
+pub fn sanitize_rel_path(raw: &str) -> Result<PathBuf, &'static str> {
+    if raw.is_empty() {
+        return Ok(PathBuf::new());
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return Err("path must be relative");
+    }
+    let mut out = PathBuf::new();
+    for comp in raw.split('/') {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            return Err("path traversal not allowed");
+        }
+        out.push(sanitize_filename(comp)?);
+    }
+    if out.as_os_str().is_empty() {
+        return Err("path is empty");
+    }
+    Ok(out)
+}
+
+/// Joins `rel` (already sanitized) under `root`, verifying the result stays inside.
+pub fn jail_join(root: &Path, rel: &Path) -> PathBuf {
+    let joined = root.join(rel);
+    debug_assert!(joined.starts_with(root));
+    joined
+}
+
 /// Allocates a non-clobbering path inside `dest_dir` for an already-sanitized filename.
 pub fn unique_dest_path(dest_dir: &Path, safe_name: &str) -> PathBuf {
     let candidate = dest_dir.join(safe_name);
@@ -183,6 +216,17 @@ mod tests {
         assert_eq!(sanitize_filename("...").is_err(), true);
         assert_eq!(sanitize_filename("a\0b\nc.txt").unwrap(), "abc.txt");
         assert_eq!(sanitize_filename("C:\\Users\\evil\\photo.jpg").unwrap(), "photo.jpg");
+    }
+
+    #[test]
+    fn sanitizes_relative_paths_and_blocks_traversal() {
+        assert_eq!(sanitize_rel_path("a/b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(sanitize_rel_path("").unwrap(), PathBuf::new());
+        assert_eq!(sanitize_rel_path("./a//b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert!(sanitize_rel_path("../etc/passwd").is_err());
+        assert!(sanitize_rel_path("a/../../b").is_err());
+        assert!(sanitize_rel_path("/abs/path").is_err());
+        assert_eq!(sanitize_rel_path("DCIM/Camera/IMG 1.jpg").unwrap(), PathBuf::from("DCIM/Camera/IMG 1.jpg"));
     }
 
     #[test]
