@@ -8,37 +8,43 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * High-contrast dark obsidian + slate + teal-cyan PhoneBridge palette
- * (synchronized with the desktop GTK4 theme in desktop/phonebridge_gui.py).
+ * Wa-modern Japanese palette (synchronized with the desktop GTK4 theme
+ * in desktop/phonebridge_gui.py):
+ *  - Kon/Ai indigo (紺/藍) deep indigo surfaces, derived in lightness steps
+ *  - Kinari (生成り) warm washi-paper text
+ *  - Shu-iro (朱色) vermilion accent — the hanko-seal red
+ *  - Yamabuki (山吹) gold for warnings, Matcha (抹茶) green for success,
+ *    Akane (茜) madder red for danger
  *
  * Contrast targets (WCAG): body/muted text >= 7:1 on their surfaces;
- * borders, dividers and tracks >= 2:1 against adjacent surfaces so cards,
- * buttons and separators stay visible instead of blending into the background.
+ * borders, dividers and tracks >= 2:1 against adjacent surfaces.
+ * Accent fills use Shu with near-black warm ink (5:1); accent text on
+ * dark surfaces uses the lighter ShuBright tint (>= 4.8:1).
  */
 object BridgePalette {
-    val Base = Color(0xFF0A0F16)
-    val Sidebar = Color(0xFF101826)
-    val Card = Color(0xFF182334)
-    val CardBorder = Color(0xFF415A78)
-    val Recessed = Color(0xFF0C121C)
-    val ButtonBg = Color(0xFF24344A)
-    val ButtonBorder = Color(0xFF556F8F)
-    val ArtBg = Color(0xFF223750)
-    val DisabledBg = Color(0xFF1B2635)
-    val DisabledBorder = Color(0xFF3D546F)
-    val DisabledInk = Color(0xFFB3C5D9)
-    val Track = Color(0xFF3A5474)
-    val TrackBorder = Color(0xFF6B84A3)
-    val Ink = Color(0xFFF8FAFC)
-    val BodyInk = Color(0xFFD9E2EE)
-    val MutedInk = Color(0xFFB6C7DB)
-    val Accent = Color(0xFF2DD4BF)
-    val AccentBright = Color(0xFF5EEAD4)
-    val AccentDarkInk = Color(0xFF051314)
-    val Amber = Color(0xFFFCD34D)
-    val Danger = Color(0xFFFCA5A5)
-    val DangerBorder = Color(0xFFF87171)
-    val DangerBg = Color(0xFF261922)
+    val Base = Color(0xFF12222C) // Kon, deepened
+    val Sidebar = Color(0xFF162933) // Kon/Ai mix
+    val Card = Color(0xFF1B303E) // Ai, darkened step
+    val CardBorder = Color(0xFF41697C) // Ai tint
+    val Recessed = Color(0xFF0E1B23) // Kon, deepened
+    val ButtonBg = Color(0xFF2C4C5E) // Ai tint
+    val ButtonBorder = Color(0xFF5A8296) // Ai tint
+    val ArtBg = Color(0xFF24404F) // Ai tint
+    val DisabledBg = Color(0xFF1A2B36)
+    val DisabledBorder = Color(0xFF38505F)
+    val DisabledInk = Color(0xFFA9BBA6) // Kinari tinted towards Matcha
+    val Track = Color(0xFF3A6074) // Ai tint
+    val TrackBorder = Color(0xFF7FA0B2) // Ai tint
+    val Ink = Color(0xFFF7F1E3) // Kinari, warm washi paper
+    val BodyInk = Color(0xFFE7DEC8) // Kinari step
+    val MutedInk = Color(0xFFC0C9B0) // Kinari towards Matcha
+    val Accent = Color(0xFFEB471F) // Shu-iro vermilion
+    val AccentBright = Color(0xFFF2764A) // Shu tint, for text on dark
+    val AccentDarkInk = Color(0xFF140D0A) // warm Sumi near-black
+    val Amber = Color(0xFFD8A431) // Yamabuki gold
+    val Danger = Color(0xFFEE9A8F) // Akane tint, for text on dark
+    val DangerBorder = Color(0xFFA93838) // Akane madder red
+    val DangerBg = Color(0xFF33191B) // Akane, deepened
 }
 
 private val PhoneBridgeColorScheme = darkColorScheme(
@@ -64,7 +70,7 @@ private val PhoneBridgeColorScheme = darkColorScheme(
     outline = BridgePalette.CardBorder,
     outlineVariant = BridgePalette.CardBorder,
     error = BridgePalette.DangerBorder,
-    onError = BridgePalette.Base,
+    onError = BridgePalette.Ink,
     errorContainer = BridgePalette.DangerBg,
     onErrorContainer = BridgePalette.Danger,
 )

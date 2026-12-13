@@ -25,25 +25,75 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 
 APP_CSS = """
+@define-color window_bg_color #12222C;
+@define-color window_fg_color #F7F1E3;
+@define-color view_bg_color #12222C;
+@define-color view_fg_color #F7F1E3;
+@define-color sidebar_bg_color #162933;
+@define-color sidebar_fg_color #F7F1E3;
+@define-color sidebar_border_color #41697C;
+@define-color secondary_sidebar_bg_color #162933;
+@define-color secondary_sidebar_fg_color #F7F1E3;
+@define-color secondary_sidebar_border_color #41697C;
+@define-color headerbar_bg_color #12222C;
+@define-color headerbar_fg_color #F7F1E3;
+@define-color headerbar_border_color rgba(0, 0, 0, 0);
+@define-color headerbar_backdrop_color #12222C;
+@define-color headerbar_shade_color rgba(0, 0, 0, 0);
+@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0);
+@define-color card_bg_color #1B303E;
+@define-color card_fg_color #F7F1E3;
+@define-color dialog_bg_color #1B303E;
+@define-color dialog_fg_color #F7F1E3;
+@define-color popover_bg_color #1B303E;
+@define-color popover_fg_color #F7F1E3;
+@define-color accent_color #EB471F;
+@define-color accent_bg_color #EB471F;
+@define-color accent_fg_color #140D0A;
+@define-color destructive_color #EE9A8F;
+@define-color destructive_bg_color #A93838;
+@define-color destructive_fg_color #F7F1E3;
+@define-color success_color #A9BE8A;
+@define-color success_bg_color #42512E;
+@define-color success_fg_color #F7F1E3;
+@define-color warning_color #D8A431;
+@define-color warning_bg_color #D8A431;
+@define-color warning_fg_color #140D0A;
+@define-color error_color #EE9A8F;
+@define-color error_bg_color #A93838;
+@define-color error_fg_color #F7F1E3;
+@define-color borders #41697C;
+@define-color unfocused_borders #41697C;
+@define-color theme_bg_color #12222C;
+@define-color theme_fg_color #F7F1E3;
+@define-color theme_base_color #0E1B23;
+@define-color theme_text_color #F7F1E3;
+@define-color theme_selected_bg_color #EB471F;
+@define-color theme_selected_fg_color #140D0A;
+@define-color scrollbar_outline_color transparent;
+@define-color shade_color rgba(0, 0, 0, 0.36);
+
 window, .pb-root {
-    background-color: #0A0F16;
-    color: #F8FAFC;
+    background-color: #12222C;
+    color: #F7F1E3;
+    font-family: "Noto Sans", "Noto Sans CJK JP", sans-serif;
 }
 
 .pb-sidebar {
-    background-color: #101826;
-    border-right: 1px solid #415A78;
+    background-color: #162933;
+    border-right: 1px solid #41697C;
 }
 
 .pb-logo-badge {
-    background-color: #2DD4BF;
+    background-color: #EB471F;
     border-radius: 8px;
 }
 
 .pb-brand-title {
-    font-size: 16px;
+    font-family: "Noto Serif", "Noto Serif CJK JP", serif;
+    font-size: 17px;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 button.pb-nav-btn {
@@ -53,49 +103,50 @@ button.pb-nav-btn {
     box-shadow: none;
     border-radius: 8px;
     padding: 9px 12px;
-    color: #B6C7DB;
+    color: #C0C9B0;
     font-weight: 500;
     font-size: 13.5px;
 }
 
 button.pb-nav-btn label, button.pb-nav-btn image {
-    color: #B6C7DB;
+    color: #C0C9B0;
 }
 
 button.pb-nav-btn:hover {
-    background-color: #1E2C40;
-    color: #F8FAFC;
+    background-color: #1F3644;
+    color: #F7F1E3;
 }
 
 button.pb-nav-btn:hover label, button.pb-nav-btn:hover image {
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 button.pb-nav-btn.pb-nav-active {
-    background-color: #22344A;
-    border-color: #415A78;
-    color: #F8FAFC;
+    background-color: #213A49;
+    border-color: #41697C;
+    color: #F7F1E3;
     font-weight: 600;
 }
 
 button.pb-nav-btn.pb-nav-active label, button.pb-nav-btn.pb-nav-active image {
-    color: #5EEAD4;
+    color: #F2764A;
 }
 
 .pb-sidebar-footer {
-    color: #B0C4DC;
+    color: #B9C8B4;
     font-size: 12.5px;
 }
 
 .pb-page-title {
-    font-size: 22px;
+    font-family: "Noto Serif", "Noto Serif CJK JP", serif;
+    font-size: 23px;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 .pb-card {
-    background-color: #182334;
-    border: 1px solid #415A78;
+    background-color: #1B303E;
+    border: 1px solid #41697C;
     border-radius: 12px;
 }
 
@@ -109,70 +160,71 @@ button.pb-nav-btn.pb-nav-active label, button.pb-nav-btn.pb-nav-active image {
 .pb-pad-drop { padding: 30px 24px; }
 
 .pb-dropzone {
-    background-color: #0F1826;
-    border: 1.5px dashed #556F8F;
+    background-color: #142630;
+    border: 1.5px dashed #5A8296;
     border-radius: 12px;
 }
 
 .pb-dropzone.pb-drop-hover {
-    border-color: #2DD4BF;
-    background-color: rgba(45, 212, 191, 0.10);
+    border-color: #EB471F;
+    background-color: rgba(235, 71, 31, 0.10);
 }
 
 .pb-micro-label {
     font-size: 11.5px;
     font-weight: 700;
     letter-spacing: 0.75px;
-    color: #B0C4DC;
+    color: #B9C8B4;
 }
 
 .pb-metric-value {
     font-size: 23px;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 .pb-endpoint-value {
     font-size: 16px;
     font-weight: 700;
     font-family: monospace;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 .pb-mono {
     font-family: monospace;
-    color: #D9E2EE;
+    color: #E7DEC8;
 }
 
 .pb-body {
-    color: #D9E2EE;
+    color: #E7DEC8;
     font-size: 13px;
 }
 
 .pb-muted {
-    color: #B6C7DB;
+    color: #C0C9B0;
     font-size: 13px;
 }
 
 .pb-title-md {
-    font-size: 17px;
+    font-family: "Noto Serif", "Noto Serif CJK JP", serif;
+    font-size: 18px;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 .pb-title-sm {
     font-size: 14px;
     font-weight: 600;
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 button.pb-btn {
     background-image: none;
     box-shadow: none;
-    background-color: #24344A;
-    border: 1px solid #556F8F;
+    background-color: #2C4C5E;
+    border: 1px solid #5A8296;
     border-radius: 8px;
-    color: #F8FAFC;
+    color: #F7F1E3;
     font-weight: 600;
     font-size: 12.5px;
     padding: 7px 14px;
@@ -180,31 +232,31 @@ button.pb-btn {
 }
 
 button.pb-btn label {
-    color: #F8FAFC;
+    color: #F7F1E3;
 }
 
 button.pb-btn:hover {
-    background-color: #2E425C;
-    border-color: #647E9E;
+    background-color: #365B6F;
+    border-color: #6E97AB;
 }
 
 button.pb-btn:disabled {
-    background-color: #1B2635;
-    border-color: #3D546F;
-    color: #B3C5D9;
+    background-color: #1A2B36;
+    border-color: #38505F;
+    color: #A9BBA6;
 }
 
 button.pb-btn:disabled label {
-    color: #B3C5D9;
+    color: #A9BBA6;
 }
 
 button.pb-btn-accent {
     background-image: none;
     box-shadow: none;
-    background-color: #2DD4BF;
-    border: 1px solid #2DD4BF;
+    background-color: #EB471F;
+    border: 1px solid #EB471F;
     border-radius: 8px;
-    color: #051314;
+    color: #140D0A;
     font-weight: 700;
     font-size: 12.5px;
     padding: 7px 15px;
@@ -212,22 +264,22 @@ button.pb-btn-accent {
 }
 
 button.pb-btn-accent label {
-    color: #051314;
+    color: #140D0A;
     font-weight: 700;
 }
 
 button.pb-btn-accent:hover {
-    background-color: #5EEAD4;
-    border-color: #5EEAD4;
+    background-color: #F2764A;
+    border-color: #F2764A;
 }
 
 button.pb-btn-danger {
     background-image: none;
     box-shadow: none;
-    background-color: #261922;
-    border: 1px solid rgba(248, 113, 113, 0.55);
+    background-color: #33191B;
+    border: 1px solid rgba(238, 154, 143, 0.55);
     border-radius: 8px;
-    color: #FCA5A5;
+    color: #EE9A8F;
     font-weight: 600;
     font-size: 12.5px;
     padding: 7px 14px;
@@ -235,12 +287,12 @@ button.pb-btn-danger {
 }
 
 button.pb-btn-danger label {
-    color: #FCA5A5;
+    color: #EE9A8F;
 }
 
 button.pb-btn-danger:hover {
-    background-color: rgba(239, 68, 68, 0.22);
-    border-color: #F87171;
+    background-color: rgba(235, 71, 31, 0.22);
+    border-color: #EE9A8F;
 }
 
 button.pb-btn-ghost {
@@ -249,23 +301,23 @@ button.pb-btn-ghost {
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
-    color: #B6C7DB;
+    color: #C0C9B0;
     padding: 4px 8px;
     font-size: 12.5px;
 }
 
 button.pb-btn-ghost:hover {
-    background-color: #24344A;
-    color: #F8FAFC;
+    background-color: #2C4C5E;
+    color: #F7F1E3;
 }
 
 dropdown.pb-dropdown > button {
     background-image: none;
     box-shadow: none;
-    background-color: #24344A;
-    border: 1px solid #556F8F;
+    background-color: #2C4C5E;
+    border: 1px solid #5A8296;
     border-radius: 8px;
-    color: #F8FAFC;
+    color: #F7F1E3;
     font-weight: 600;
     font-size: 13px;
     padding: 7px 14px;
@@ -273,129 +325,129 @@ dropdown.pb-dropdown > button {
 }
 
 dropdown.pb-dropdown > button:hover {
-    background-color: #2E425C;
-    border-color: #647E9E;
+    background-color: #365B6F;
+    border-color: #6E97AB;
 }
 
 popover.background contents {
-    background-color: #182334;
-    border: 1px solid #556F8F;
-    color: #F8FAFC;
+    background-color: #1B303E;
+    border: 1px solid #5A8296;
+    color: #F7F1E3;
 }
 
 .pb-pill-ok {
-    background-color: rgba(45, 212, 191, 0.16);
-    border: 1px solid rgba(45, 212, 191, 0.48);
+    background-color: rgba(122, 139, 85, 0.20);
+    border: 1px solid rgba(169, 190, 138, 0.50);
     border-radius: 999px;
-    color: #5EEAD4;
+    color: #A9BE8A;
     font-size: 12.5px;
     font-weight: 600;
     padding: 5px 12px;
 }
 
 .pb-pill-off {
-    background-color: rgba(148, 163, 184, 0.15);
-    border: 1px solid #5B718C;
+    background-color: rgba(65, 105, 124, 0.18);
+    border: 1px solid #527E91;
     border-radius: 999px;
-    color: #D9E2EE;
+    color: #E7DEC8;
     font-size: 12.5px;
     font-weight: 600;
     padding: 5px 12px;
 }
 
 .pb-banner-warn {
-    background-color: rgba(217, 119, 6, 0.20);
-    border: 1px solid rgba(251, 191, 36, 0.65);
+    background-color: rgba(216, 164, 49, 0.16);
+    border: 1px solid rgba(216, 164, 49, 0.55);
     border-radius: 10px;
-    color: #FCD34D;
+    color: #D8A431;
 }
 
 .pb-row-divider {
-    border-top: 1px solid #3A5474;
+    border-top: 1px solid #3A6074;
 }
 
 .pb-art-box {
-    background-color: #223750;
-    border: 1px solid #3E5A7C;
+    background-color: #24404F;
+    border: 1px solid #41697C;
     border-radius: 10px;
 }
 
 .pb-progress trough {
     min-height: 6px;
     border-radius: 999px;
-    background-color: #3A5474;
+    background-color: #3A6074;
     border: none;
 }
 
 .pb-progress progress {
     min-height: 6px;
     border-radius: 999px;
-    background-color: #2DD4BF;
+    background-color: #EB471F;
 }
 
 entry.pb-entry {
     background-image: none;
-    background-color: #0C121C;
-    border: 1px solid #415A78;
+    background-color: #0E1B23;
+    border: 1px solid #41697C;
     border-radius: 8px;
-    color: #F8FAFC;
+    color: #F7F1E3;
     padding: 7px 12px;
     min-height: 22px;
 }
 
 entry.pb-entry > text {
-    color: #F8FAFC;
-    caret-color: #2DD4BF;
+    color: #F7F1E3;
+    caret-color: #EB471F;
 }
 
 entry.pb-entry placeholder {
-    color: #B3C5D9;
+    color: #A9BBA6;
 }
 
 entry.pb-entry:focus-within {
-    border-color: #2DD4BF;
+    border-color: #EB471F;
 }
 
 .pb-msg-out {
-    background-color: rgba(45, 212, 191, 0.15);
-    border: 1px solid rgba(45, 212, 191, 0.40);
+    background-color: rgba(235, 71, 31, 0.15);
+    border: 1px solid rgba(235, 71, 31, 0.45);
     border-radius: 10px;
     padding: 8px 12px;
 }
 
 .pb-msg-in {
-    background-color: #24344A;
-    border: 1px solid #415A78;
+    background-color: #2C4C5E;
+    border: 1px solid #41697C;
     border-radius: 10px;
     padding: 8px 12px;
 }
 
 .pb-toast {
-    background-color: #1F2E44;
-    border: 1px solid #2DD4BF;
+    background-color: #223845;
+    border: 1px solid #EB471F;
     border-radius: 10px;
-    color: #F8FAFC;
+    color: #F7F1E3;
     padding: 9px 15px;
     font-size: 12.5px;
     font-weight: 600;
 }
 
 switch.pb-switch {
-    background-color: #3A5474;
-    border: 1px solid #6B84A3;
+    background-color: #3A6074;
+    border: 1px solid #7FA0B2;
     border-radius: 999px;
     min-width: 46px;
     min-height: 24px;
 }
 
 switch.pb-switch:checked {
-    background-color: #2DD4BF;
-    border-color: #2DD4BF;
+    background-color: #EB471F;
+    border-color: #EB471F;
 }
 
 switch.pb-switch slider {
-    background-color: #F8FAFC;
-    border: 1px solid rgba(4, 20, 20, 0.45);
+    background-color: #F7F1E3;
+    border: 1px solid rgba(20, 13, 10, 0.45);
     border-radius: 999px;
     min-width: 18px;
     min-height: 18px;
@@ -403,32 +455,34 @@ switch.pb-switch slider {
 }
 
 scrollbar trough {
-    background-color: transparent;
+    background-color: #162933;
     border: none;
+    min-width: 14px;
+    min-height: 14px;
 }
 
 scrollbar slider {
-    background-color: #3F5875;
+    background-color: #527E91;
     border: none;
     border-radius: 999px;
-    min-width: 8px;
-    min-height: 32px;
+    min-width: 12px;
+    min-height: 12px;
 }
 
 scrollbar slider:hover {
-    background-color: #55708F;
+    background-color: #6E97AB;
 }
 
 entry.pb-entry > text selection {
-    background-color: rgba(45, 212, 191, 0.35);
-    color: #F8FAFC;
+    background-color: rgba(235, 71, 31, 0.35);
+    color: #F7F1E3;
 }
 
 button.pb-btn:focus-visible,
 button.pb-btn-accent:focus-visible,
 button.pb-btn-danger:focus-visible,
 button.pb-nav-btn:focus-visible {
-    outline: 2px solid #5EEAD4;
+    outline: 2px solid #F2764A;
     outline-offset: 2px;
 }
 """
@@ -535,7 +589,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         ctx.set_line_cap(cairo.LINE_CAP_ROUND)
 
         # Background track ring
-        ctx.set_source_rgb(0.227, 0.329, 0.455)  # #3A5474
+        ctx.set_source_rgb(0.227, 0.376, 0.455)  # #3A6074
         ctx.arc(cx, cy, radius, 0, 2.0 * math.pi)
         ctx.stroke()
 
@@ -544,7 +598,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         if self.level is not None and pct > 0:
             start = -math.pi / 2.0
             end = start + (2.0 * math.pi * (pct / 100.0))
-            ctx.set_source_rgb(0.176, 0.831, 0.749)  # #2DD4BF
+            ctx.set_source_rgb(0.922, 0.278, 0.122)  # #EB471F
             ctx.arc(cx, cy, radius, start, end)
             ctx.stroke()
 
@@ -553,7 +607,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         ctx.set_font_size(17.5)
         ext = ctx.text_extents(pct_text)
-        ctx.set_source_rgb(0.973, 0.980, 0.988)  # #F8FAFC
+        ctx.set_source_rgb(0.969, 0.945, 0.890)  # #F7F1E3
         ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 2.0)
         ctx.show_text(pct_text)
 
@@ -566,7 +620,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         ctx.set_font_size(9.8)
         sub_ext = ctx.text_extents(sub)
-        ctx.set_source_rgb(0.714, 0.780, 0.859)  # #B6C7DB
+        ctx.set_source_rgb(0.753, 0.788, 0.690)  # #C0C9B0
         ctx.move_to(cx - sub_ext.width / 2.0 - sub_ext.x_bearing, cy + 13.0)
         ctx.show_text(sub)
 
@@ -1435,6 +1489,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         sms_split.set_vexpand(True)
 
         threads_scroll = Gtk.ScrolledWindow()
+        threads_scroll.set_overlay_scrolling(False)
         threads_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         threads_scroll.set_size_request(264, 290)
         threads_scroll.add_css_class("pb-card")
@@ -1456,6 +1511,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         conv_card.append(self.sms_recipient_entry)
 
         msgs_scroll = Gtk.ScrolledWindow()
+        msgs_scroll.set_overlay_scrolling(False)
         msgs_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         msgs_scroll.set_vexpand(True)
         msgs_scroll.set_min_content_height(210)
@@ -1613,6 +1669,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
     def _page_container(self) -> tuple[Gtk.ScrolledWindow, Gtk.Box]:
         sw = Gtk.ScrolledWindow()
+        sw.set_overlay_scrolling(False)
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_hexpand(True)
         sw.set_vexpand(True)
@@ -1982,10 +2039,10 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             st_lbl = Gtk.Label()
             if state == "completed":
                 st_lbl.set_label(f"{done_verb} · verified")
-                st_lbl.set_markup(f'<span foreground="#2DD4BF" weight="600">{done_verb} · verified</span>')
+                st_lbl.set_markup(f'<span foreground="#A9BE8A" weight="600">{done_verb} · verified</span>')
             elif state in ("failed", "rejected"):
                 err = GLib.markup_escape_text(t.get("error") or state)
-                st_lbl.set_markup(f'<span foreground="#FCA5A5">{err}</span>')
+                st_lbl.set_markup(f'<span foreground="#EE9A8F">{err}</span>')
             else:
                 st_lbl.set_label(f"{verb} · {pct}%")
                 st_lbl.add_css_class("pb-muted")
@@ -2664,10 +2721,14 @@ class PhoneBridgeApp(Adw.Application):
         provider.load_from_data(APP_CSS.encode("utf-8"))
         display = Gdk.Display.get_default()
         if display is not None:
+            # USER priority is required: a system-wide ~/.config/gtk-4.0/gtk.css
+            # also sits at USER origin, and at APPLICATION priority libadwaita's
+            # button/entry background gradients override our accent/entry
+            # backgrounds (teal buttons rendered transparent with dark text).
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+                Gtk.STYLE_PROVIDER_PRIORITY_USER,
             )
         win = self.props.active_window
         if win is None:

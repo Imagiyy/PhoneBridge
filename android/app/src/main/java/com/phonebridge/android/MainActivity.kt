@@ -411,7 +411,7 @@ fun PhoneBridgeApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Find My Phone is ringing", fontWeight = FontWeight.Bold, color = BridgePalette.Accent)
+                        Text("Find My Phone is ringing", fontWeight = FontWeight.Bold, color = BridgePalette.AccentBright)
                         AccentButton("Stop") { PhoneBridgeService.stopFindPhone() }
                     }
                 }
@@ -659,7 +659,7 @@ fun PhoneBridgeApp(
             },
             confirmButton = {
                 TextButton(onClick = { showScanner = false }) {
-                    Text("Cancel", color = BridgePalette.Accent)
+                    Text("Cancel", color = BridgePalette.AccentBright)
                 }
             },
         )
@@ -1214,7 +1214,7 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
                             .background(BridgePalette.ArtBg),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("♫", color = BridgePalette.Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("♫", color = BridgePalette.AccentBright, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         MicroHeader("DESKTOP MEDIA")
@@ -1687,7 +1687,7 @@ private fun TouchpadFullscreenOverlay(
                 val isErr = msg.startsWith("Rejected:")
                 Text(
                     text = msg,
-                    color = if (isErr) BridgePalette.Amber else BridgePalette.Accent,
+                    color = if (isErr) BridgePalette.Amber else BridgePalette.AccentBright,
                     fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1757,7 +1757,7 @@ private fun RemoteTab(
                 ) {
                     Text(
                         text = state.lastCommandFeedback,
-                        color = if (isErr) BridgePalette.Amber else BridgePalette.Accent,
+                        color = if (isErr) BridgePalette.Amber else BridgePalette.AccentBright,
                         fontSize = 12.5.sp,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     )
@@ -1790,7 +1790,7 @@ private fun RemoteTab(
                 TouchpadControls(onRunCommand = onRunCommand)
                 if (gestureNote.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(gestureNote, color = BridgePalette.Accent, fontSize = 11.5.sp)
+                    Text(gestureNote, color = BridgePalette.AccentBright, fontSize = 11.5.sp)
                 }
             }
         }
@@ -1880,7 +1880,7 @@ private fun RemoteTab(
                 MicroHeader("ALLOWLISTED COMMANDS")
                 if (state.lastCommandFeedback.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(state.lastCommandFeedback, color = BridgePalette.Accent, fontSize = 12.sp)
+                    Text(state.lastCommandFeedback, color = BridgePalette.AccentBright, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 if (state.remoteCommands.isEmpty()) {
