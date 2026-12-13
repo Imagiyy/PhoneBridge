@@ -26,13 +26,13 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 APP_CSS = """
 window, .pb-root {
-    background-color: #0D1117;
-    color: #F1F5F9;
+    background-color: #0A0F16;
+    color: #F8FAFC;
 }
 
 .pb-sidebar {
-    background-color: #0B0F14;
-    border-right: 1px solid #1B222C;
+    background-color: #101826;
+    border-right: 1px solid #415A78;
 }
 
 .pb-logo-badge {
@@ -43,271 +43,393 @@ window, .pb-root {
 .pb-brand-title {
     font-size: 16px;
     font-weight: 700;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
-.pb-nav-btn {
+button.pb-nav-btn {
     background-image: none;
     background-color: transparent;
-    border: none;
+    border: 1px solid transparent;
     box-shadow: none;
     border-radius: 8px;
     padding: 9px 12px;
-    color: #8B95A5;
+    color: #B6C7DB;
     font-weight: 500;
     font-size: 13.5px;
 }
 
-.pb-nav-btn:hover {
-    background-color: #131A24;
-    color: #E2E8F0;
+button.pb-nav-btn label, button.pb-nav-btn image {
+    color: #B6C7DB;
 }
 
-.pb-nav-btn.pb-nav-active {
-    background-color: #18202C;
-    color: #F1F5F9;
+button.pb-nav-btn:hover {
+    background-color: #1E2C40;
+    color: #F8FAFC;
+}
+
+button.pb-nav-btn:hover label, button.pb-nav-btn:hover image {
+    color: #F8FAFC;
+}
+
+button.pb-nav-btn.pb-nav-active {
+    background-color: #22344A;
+    border-color: #415A78;
+    color: #F8FAFC;
     font-weight: 600;
 }
 
+button.pb-nav-btn.pb-nav-active label, button.pb-nav-btn.pb-nav-active image {
+    color: #5EEAD4;
+}
+
 .pb-sidebar-footer {
-    color: #7D8899;
-    font-size: 12px;
+    color: #B0C4DC;
+    font-size: 12.5px;
 }
 
 .pb-page-title {
     font-size: 22px;
     font-weight: 700;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
 .pb-card {
-    background-color: #131820;
-    border: 1px solid #1E2632;
+    background-color: #182334;
+    border: 1px solid #415A78;
     border-radius: 12px;
 }
 
-.pb-pad-hero { padding: 20px 22px; }
-.pb-pad-metric { padding: 16px 18px; }
+.pb-pad-hero { padding: 20px 20px; }
+.pb-pad-metric { padding: 18px 20px; }
 .pb-pad-card { padding: 18px 20px; }
-.pb-pad-media { padding: 16px 18px; }
-.pb-pad-recv { padding: 14px 18px; }
-.pb-pad-row { padding: 14px 18px; }
-.pb-pad-banner { padding: 12px 16px; }
+.pb-pad-media { padding: 18px 20px; }
+.pb-pad-recv { padding: 16px 20px; }
+.pb-pad-row { padding: 16px 20px; }
+.pb-pad-banner { padding: 14px 20px; }
 .pb-pad-drop { padding: 30px 24px; }
 
 .pb-dropzone {
-    background-color: #0F141B;
-    border: 1.5px dashed #2A3544;
+    background-color: #0F1826;
+    border: 1.5px dashed #556F8F;
     border-radius: 12px;
 }
 
 .pb-dropzone.pb-drop-hover {
     border-color: #2DD4BF;
-    background-color: rgba(45, 212, 191, 0.06);
+    background-color: rgba(45, 212, 191, 0.10);
 }
 
 .pb-micro-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.7px;
-    color: #7D8899;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.75px;
+    color: #B0C4DC;
 }
 
 .pb-metric-value {
     font-size: 23px;
     font-weight: 700;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
 .pb-endpoint-value {
     font-size: 16px;
     font-weight: 700;
     font-family: monospace;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
 .pb-mono {
     font-family: monospace;
-    color: #E2E8F0;
+    color: #D9E2EE;
+}
+
+.pb-body {
+    color: #D9E2EE;
+    font-size: 13px;
 }
 
 .pb-muted {
-    color: #7D8899;
-    font-size: 12.5px;
+    color: #B6C7DB;
+    font-size: 13px;
 }
 
 .pb-title-md {
     font-size: 17px;
     font-weight: 700;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
 .pb-title-sm {
     font-size: 14px;
     font-weight: 600;
-    color: #F1F5F9;
+    color: #F8FAFC;
 }
 
-.pb-btn {
+button.pb-btn {
     background-image: none;
     box-shadow: none;
-    background-color: #1C2430;
-    border: 1px solid #2A3544;
+    background-color: #24344A;
+    border: 1px solid #556F8F;
     border-radius: 8px;
-    color: #E2E8F0;
+    color: #F8FAFC;
     font-weight: 600;
     font-size: 12.5px;
     padding: 7px 14px;
-    min-height: 20px;
+    min-height: 22px;
 }
 
-.pb-btn:hover {
-    background-color: #242E3D;
-    border-color: #364355;
+button.pb-btn label {
+    color: #F8FAFC;
 }
 
-.pb-btn-accent {
+button.pb-btn:hover {
+    background-color: #2E425C;
+    border-color: #647E9E;
+}
+
+button.pb-btn:disabled {
+    background-color: #1B2635;
+    border-color: #3D546F;
+    color: #B3C5D9;
+}
+
+button.pb-btn:disabled label {
+    color: #B3C5D9;
+}
+
+button.pb-btn-accent {
     background-image: none;
     box-shadow: none;
     background-color: #2DD4BF;
     border: 1px solid #2DD4BF;
     border-radius: 8px;
-    color: #091015;
+    color: #051314;
     font-weight: 700;
     font-size: 12.5px;
     padding: 7px 15px;
-    min-height: 20px;
+    min-height: 22px;
 }
 
-.pb-btn-accent:hover {
-    background-color: #45E3CE;
-    border-color: #45E3CE;
+button.pb-btn-accent label {
+    color: #051314;
+    font-weight: 700;
 }
 
-.pb-btn-danger {
+button.pb-btn-accent:hover {
+    background-color: #5EEAD4;
+    border-color: #5EEAD4;
+}
+
+button.pb-btn-danger {
     background-image: none;
     box-shadow: none;
-    background-color: #131820;
-    border: 1px solid rgba(239, 68, 68, 0.45);
+    background-color: #261922;
+    border: 1px solid rgba(248, 113, 113, 0.55);
     border-radius: 8px;
-    color: #F87171;
+    color: #FCA5A5;
     font-weight: 600;
     font-size: 12.5px;
     padding: 7px 14px;
-    min-height: 20px;
+    min-height: 22px;
 }
 
-.pb-btn-danger:hover {
-    background-color: rgba(239, 68, 68, 0.12);
-    border-color: #EF4444;
+button.pb-btn-danger label {
+    color: #FCA5A5;
 }
 
-.pb-btn-ghost {
+button.pb-btn-danger:hover {
+    background-color: rgba(239, 68, 68, 0.22);
+    border-color: #F87171;
+}
+
+button.pb-btn-ghost {
     background-image: none;
     box-shadow: none;
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
-    color: #7D8899;
+    color: #B6C7DB;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: 12.5px;
 }
 
-.pb-btn-ghost:hover {
-    background-color: #1C2430;
-    color: #F1F5F9;
+button.pb-btn-ghost:hover {
+    background-color: #24344A;
+    color: #F8FAFC;
+}
+
+dropdown.pb-dropdown > button {
+    background-image: none;
+    box-shadow: none;
+    background-color: #24344A;
+    border: 1px solid #556F8F;
+    border-radius: 8px;
+    color: #F8FAFC;
+    font-weight: 600;
+    font-size: 13px;
+    padding: 7px 14px;
+    min-height: 22px;
+}
+
+dropdown.pb-dropdown > button:hover {
+    background-color: #2E425C;
+    border-color: #647E9E;
+}
+
+popover.background contents {
+    background-color: #182334;
+    border: 1px solid #556F8F;
+    color: #F8FAFC;
 }
 
 .pb-pill-ok {
-    background-color: rgba(45, 212, 191, 0.12);
-    border: 1px solid rgba(45, 212, 191, 0.25);
+    background-color: rgba(45, 212, 191, 0.16);
+    border: 1px solid rgba(45, 212, 191, 0.48);
     border-radius: 999px;
-    color: #2DD4BF;
-    font-size: 12px;
+    color: #5EEAD4;
+    font-size: 12.5px;
     font-weight: 600;
     padding: 5px 12px;
 }
 
 .pb-pill-off {
-    background-color: rgba(125, 136, 153, 0.12);
-    border: 1px solid rgba(125, 136, 153, 0.25);
+    background-color: rgba(148, 163, 184, 0.15);
+    border: 1px solid #5B718C;
     border-radius: 999px;
-    color: #94A3B8;
-    font-size: 12px;
+    color: #D9E2EE;
+    font-size: 12.5px;
     font-weight: 600;
     padding: 5px 12px;
 }
 
 .pb-banner-warn {
-    background-color: rgba(180, 120, 10, 0.16);
-    border: 1px solid rgba(245, 158, 11, 0.35);
+    background-color: rgba(217, 119, 6, 0.20);
+    border: 1px solid rgba(251, 191, 36, 0.65);
     border-radius: 10px;
-    color: #F5B928;
+    color: #FCD34D;
 }
 
 .pb-row-divider {
-    border-top: 1px solid #1E2632;
+    border-top: 1px solid #3A5474;
 }
 
 .pb-art-box {
-    background-color: #1B2B44;
+    background-color: #223750;
+    border: 1px solid #3E5A7C;
     border-radius: 10px;
 }
 
 .pb-progress trough {
-    min-height: 5px;
+    min-height: 6px;
     border-radius: 999px;
-    background-color: #222B38;
+    background-color: #3A5474;
     border: none;
 }
 
 .pb-progress progress {
-    min-height: 5px;
+    min-height: 6px;
     border-radius: 999px;
     background-color: #2DD4BF;
 }
 
-.pb-entry {
-    background-color: #0D1117;
-    border: 1px solid #263140;
+entry.pb-entry {
+    background-image: none;
+    background-color: #0C121C;
+    border: 1px solid #415A78;
     border-radius: 8px;
-    color: #F1F5F9;
-    padding: 5px 10px;
-    min-height: 30px;
+    color: #F8FAFC;
+    padding: 7px 12px;
+    min-height: 22px;
 }
 
-.pb-entry:focus-within {
+entry.pb-entry > text {
+    color: #F8FAFC;
+    caret-color: #2DD4BF;
+}
+
+entry.pb-entry placeholder {
+    color: #B3C5D9;
+}
+
+entry.pb-entry:focus-within {
     border-color: #2DD4BF;
 }
 
+.pb-msg-out {
+    background-color: rgba(45, 212, 191, 0.15);
+    border: 1px solid rgba(45, 212, 191, 0.40);
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+
+.pb-msg-in {
+    background-color: #24344A;
+    border: 1px solid #415A78;
+    border-radius: 10px;
+    padding: 8px 12px;
+}
+
 .pb-toast {
-    background-color: #18202C;
+    background-color: #1F2E44;
     border: 1px solid #2DD4BF;
     border-radius: 10px;
-    color: #F1F5F9;
-    padding: 8px 14px;
+    color: #F8FAFC;
+    padding: 9px 15px;
     font-size: 12.5px;
-    font-weight: 500;
+    font-weight: 600;
 }
 
 switch.pb-switch {
-    background-color: #26303E;
-    border: none;
+    background-color: #3A5474;
+    border: 1px solid #6B84A3;
     border-radius: 999px;
-    min-width: 44px;
+    min-width: 46px;
     min-height: 24px;
 }
 
 switch.pb-switch:checked {
     background-color: #2DD4BF;
+    border-color: #2DD4BF;
 }
 
 switch.pb-switch slider {
-    background-color: #FFFFFF;
+    background-color: #F8FAFC;
+    border: 1px solid rgba(4, 20, 20, 0.45);
     border-radius: 999px;
     min-width: 18px;
     min-height: 18px;
-    margin: 3px;
+    margin: 2px;
+}
+
+scrollbar trough {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    background-color: #3F5875;
+    border: none;
+    border-radius: 999px;
+    min-width: 8px;
+    min-height: 32px;
+}
+
+scrollbar slider:hover {
+    background-color: #55708F;
+}
+
+entry.pb-entry > text selection {
+    background-color: rgba(45, 212, 191, 0.35);
+    color: #F8FAFC;
+}
+
+button.pb-btn:focus-visible,
+button.pb-btn-accent:focus-visible,
+button.pb-btn-danger:focus-visible,
+button.pb-nav-btn:focus-visible {
+    outline: 2px solid #5EEAD4;
+    outline-offset: 2px;
 }
 """
 
@@ -413,7 +535,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         ctx.set_line_cap(cairo.LINE_CAP_ROUND)
 
         # Background track ring
-        ctx.set_source_rgb(0.15, 0.20, 0.27)
+        ctx.set_source_rgb(0.227, 0.329, 0.455)  # #3A5474
         ctx.arc(cx, cy, radius, 0, 2.0 * math.pi)
         ctx.stroke()
 
@@ -431,7 +553,7 @@ class BatteryRingWidget(Gtk.DrawingArea):
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         ctx.set_font_size(17.5)
         ext = ctx.text_extents(pct_text)
-        ctx.set_source_rgb(0.945, 0.961, 0.976)  # #F1F5F9
+        ctx.set_source_rgb(0.973, 0.980, 0.988)  # #F8FAFC
         ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 2.0)
         ctx.show_text(pct_text)
 
@@ -442,9 +564,9 @@ class BatteryRingWidget(Gtk.DrawingArea):
             else ("On battery" if self.level is not None else "Unknown")
         )
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        ctx.set_font_size(9.5)
+        ctx.set_font_size(9.8)
         sub_ext = ctx.text_extents(sub)
-        ctx.set_source_rgb(0.49, 0.533, 0.60)  # #7D8899
+        ctx.set_source_rgb(0.714, 0.780, 0.859)  # #B6C7DB
         ctx.move_to(cx - sub_ext.width / 2.0 - sub_ext.x_bearing, cy + 13.0)
         ctx.show_text(sub)
 
@@ -742,13 +864,14 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         hero.append(hero_right)
         inner.append(hero)
 
-        # 3-card metrics row
-        metrics_grid = Gtk.Grid(column_homogeneous=True, column_spacing=14)
+        # 3-card metrics row (equal height across all 3 cards)
+        metrics_grid = Gtk.Grid(column_homogeneous=True, row_homogeneous=True, column_spacing=14)
 
         # Latency card
         lat_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         lat_card.add_css_class("pb-card")
         lat_card.add_css_class("pb-pad-metric")
+        lat_card.set_valign(Gtk.Align.FILL)
         l_lbl = Gtk.Label(label="LATENCY", xalign=0)
         l_lbl.add_css_class("pb-micro-label")
         self.ov_latency_val = Gtk.Label(label="— ms", xalign=0)
@@ -764,6 +887,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         rte_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         rte_card.add_css_class("pb-card")
         rte_card.add_css_class("pb-pad-metric")
+        rte_card.set_valign(Gtk.Align.FILL)
         r_lbl = Gtk.Label(label="ROUTE", xalign=0)
         r_lbl.add_css_class("pb-micro-label")
         self.ov_route_val = Gtk.Label(label="Offline", xalign=0)
@@ -776,9 +900,10 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         metrics_grid.attach(rte_card, 1, 0, 1, 1)
 
         # Endpoint ID card
-        ep_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        ep_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         ep_card.add_css_class("pb-card")
         ep_card.add_css_class("pb-pad-metric")
+        ep_card.set_valign(Gtk.Align.FILL)
         e_lbl = Gtk.Label(label="ENDPOINT ID", xalign=0)
         e_lbl.add_css_class("pb-micro-label")
         self.ov_ep_val = Gtk.Label(label="—", xalign=0)
@@ -795,11 +920,11 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         inner.append(metrics_grid)
 
         # Bluetooth Audio Routing card (Phone vs Laptop toggles)
-        audio_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        audio_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         audio_card.add_css_class("pb-card")
-        audio_card.add_css_class("pb-pad-card")
 
         audio_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        audio_top.add_css_class("pb-pad-row")
         audio_hdr = Gtk.Label(label="AUDIO ROUTING", xalign=0)
         audio_hdr.add_css_class("pb-micro-label")
         audio_hdr.set_hexpand(True)
@@ -811,6 +936,8 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         audio_card.append(audio_top)
 
         media_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        media_row.add_css_class("pb-pad-row")
+        media_row.add_css_class("pb-row-divider")
         media_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         media_left.set_hexpand(True)
         media_title = Gtk.Label(label="Phone media audio", xalign=0)
@@ -821,12 +948,14 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         media_left.append(media_sub)
         media_row.append(media_left)
 
-        media_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        media_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         media_btns.set_valign(Gtk.Align.CENTER)
         self.ov_media_phone_btn = Gtk.Button(label="Phone")
+        self.ov_media_phone_btn.set_size_request(88, -1)
         self.ov_media_phone_btn.add_css_class("pb-btn-accent")
         self.ov_media_phone_btn.connect("clicked", lambda _b: self._on_set_media_audio_target("phone"))
         self.ov_media_laptop_btn = Gtk.Button(label="Laptop")
+        self.ov_media_laptop_btn.set_size_request(88, -1)
         self.ov_media_laptop_btn.add_css_class("pb-btn")
         self.ov_media_laptop_btn.connect("clicked", lambda _b: self._on_set_media_audio_target("laptop"))
         media_btns.append(self.ov_media_phone_btn)
@@ -835,11 +964,9 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         audio_card.append(media_row)
 
         call_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        call_row.add_css_class("pb-pad-row")
         call_row.add_css_class("pb-row-divider")
-        call_row.set_margin_top(2)
-        call_row.set_margin_bottom(0)
         call_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        call_left.set_margin_top(8)
         call_left.set_hexpand(True)
         call_title = Gtk.Label(label="Call audio", xalign=0)
         call_title.add_css_class("pb-title-sm")
@@ -849,13 +976,14 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         call_left.append(call_sub)
         call_row.append(call_left)
 
-        call_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        call_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         call_btns.set_valign(Gtk.Align.CENTER)
-        call_btns.set_margin_top(8)
         self.ov_call_phone_btn = Gtk.Button(label="Phone")
+        self.ov_call_phone_btn.set_size_request(88, -1)
         self.ov_call_phone_btn.add_css_class("pb-btn-accent")
         self.ov_call_phone_btn.connect("clicked", lambda _b: self._on_set_audio_target("phone"))
         self.ov_call_laptop_btn = Gtk.Button(label="Laptop")
+        self.ov_call_laptop_btn.set_size_request(88, -1)
         self.ov_call_laptop_btn.add_css_class("pb-btn")
         self.ov_call_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
         call_btns.append(self.ov_call_phone_btn)
@@ -1122,9 +1250,13 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         cam_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.cam_facing_dd = Gtk.DropDown.new_from_strings(["Back camera", "Front camera"])
+        self.cam_facing_dd.add_css_class("pb-dropdown")
+        self.cam_facing_dd.set_valign(Gtk.Align.CENTER)
         cam_row.append(self.cam_facing_dd)
 
         self.cam_sink_dd = Gtk.DropDown.new_from_strings(["Preview window"])
+        self.cam_sink_dd.add_css_class("pb-dropdown")
+        self.cam_sink_dd.set_valign(Gtk.Align.CENTER)
         self.cam_sink_dd.set_hexpand(True)
         cam_row.append(self.cam_sink_dd)
 
@@ -1215,11 +1347,13 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         tel_top.append(tel_hdr)
 
         self.audio_phone_btn = Gtk.Button(label="Audio: Phone")
+        self.audio_phone_btn.set_size_request(118, -1)
         self.audio_phone_btn.add_css_class("pb-btn-accent")
         self.audio_phone_btn.connect("clicked", lambda _b: self._on_set_audio_target("phone"))
         tel_top.append(self.audio_phone_btn)
 
         self.audio_laptop_btn = Gtk.Button(label="Audio: Laptop")
+        self.audio_laptop_btn.set_size_request(118, -1)
         self.audio_laptop_btn.add_css_class("pb-btn")
         self.audio_laptop_btn.connect("clicked", lambda _b: self._on_set_audio_target("laptop"))
         tel_top.append(self.audio_laptop_btn)
@@ -1302,9 +1436,13 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         threads_scroll = Gtk.ScrolledWindow()
         threads_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        threads_scroll.set_size_request(260, 290)
+        threads_scroll.set_size_request(264, 290)
         threads_scroll.add_css_class("pb-card")
-        self.sms_threads_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.sms_threads_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.sms_threads_box.set_margin_top(8)
+        self.sms_threads_box.set_margin_bottom(8)
+        self.sms_threads_box.set_margin_start(8)
+        self.sms_threads_box.set_margin_end(8)
         threads_scroll.set_child(self.sms_threads_box)
         sms_split.append(threads_scroll)
 
@@ -1322,6 +1460,9 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         msgs_scroll.set_vexpand(True)
         msgs_scroll.set_min_content_height(210)
         self.sms_messages_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.sms_messages_box.set_margin_top(4)
+        self.sms_messages_box.set_margin_bottom(4)
+        self.sms_messages_box.set_margin_end(6)
         msgs_scroll.set_child(self.sms_messages_box)
         conv_card.append(msgs_scroll)
 
@@ -1446,6 +1587,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         qr_card.add_css_class("pb-card")
         qr_card.add_css_class("pb-pad-card")
         qr_card.set_size_request(290, -1)
+        qr_card.set_valign(Gtk.Align.START)
 
         q_hdr = Gtk.Label(label="PAIR A NEW PHONE", xalign=0.5)
         q_hdr.add_css_class("pb-micro-label")
@@ -1475,12 +1617,17 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         sw.set_hexpand(True)
         sw.set_vexpand(True)
 
+        clamp = Adw.Clamp()
+        clamp.set_maximum_size(1080)
+        clamp.set_tightening_threshold(800)
+
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         box.set_margin_top(24)
         box.set_margin_bottom(24)
         box.set_margin_start(28)
         box.set_margin_end(28)
-        sw.set_child(box)
+        clamp.set_child(box)
+        sw.set_child(clamp)
         return sw, box
 
     def _clear_box(self, box: Gtk.Box) -> None:
@@ -1720,8 +1867,8 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 wrap.add_css_class("pb-row-divider")
             wrap.set_margin_top(14)
             wrap.set_margin_bottom(14)
-            wrap.set_margin_start(18)
-            wrap.set_margin_end(18)
+            wrap.set_margin_start(20)
+            wrap.set_margin_end(20)
 
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             app_name = n.get("app_name") or "App"
@@ -1838,7 +1985,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 st_lbl.set_markup(f'<span foreground="#2DD4BF" weight="600">{done_verb} · verified</span>')
             elif state in ("failed", "rejected"):
                 err = GLib.markup_escape_text(t.get("error") or state)
-                st_lbl.set_markup(f'<span foreground="#F87171">{err}</span>')
+                st_lbl.set_markup(f'<span foreground="#FCA5A5">{err}</span>')
             else:
                 st_lbl.set_label(f"{verb} · {pct}%")
                 st_lbl.add_css_class("pb-muted")
@@ -2149,15 +2296,16 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                     self.sms_messages_box.append(empty)
                 else:
                     for m in msgs:
-                        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
                         outgoing = bool(m.get("outgoing"))
                         wrap.set_halign(Gtk.Align.END if outgoing else Gtk.Align.START)
+                        wrap.add_css_class("pb-msg-out" if outgoing else "pb-msg-in")
                         who = Gtk.Label(label="You" if outgoing else (self.selected_sms_address or "Them"), xalign=0)
                         who.add_css_class("pb-micro-label")
                         txt_lbl = Gtk.Label(label=m.get("body") or "", xalign=0)
                         txt_lbl.set_wrap(True)
                         txt_lbl.set_max_width_chars(52)
-                        txt_lbl.add_css_class("pb-title-sm" if outgoing else "pb-muted")
+                        txt_lbl.add_css_class("pb-title-sm" if outgoing else "pb-body")
                         wrap.append(who)
                         wrap.append(txt_lbl)
                         self.sms_messages_box.append(wrap)

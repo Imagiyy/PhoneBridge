@@ -27,9 +27,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,7 +81,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -300,50 +309,53 @@ fun PhoneBridgeApp(
         Scaffold(
             containerColor = BridgePalette.Base,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = BridgePalette.Sidebar,
-                    titleContentColor = BridgePalette.Ink,
-                ),
-                title = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(BridgePalette.Accent),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "PhoneBridge",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                color = BridgePalette.Ink,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = BridgePalette.Sidebar,
+                        titleContentColor = BridgePalette.Ink,
+                    ),
+                    title = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(BridgePalette.Accent),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "PhoneBridge",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    color = BridgePalette.Ink,
+                                )
+                            }
+                            StatusPill(
+                                connected = activePeer?.connected == true,
+                                text = when {
+                                    activePeer?.connected == true -> {
+                                        val r = if (activePeer.linkKind.contains("Direct", ignoreCase = true)) {
+                                            "Direct"
+                                        } else {
+                                            activePeer.linkKind.ifBlank { "Relay" }
+                                        }
+                                        "● Connected · $r"
+                                    }
+                                    state.online -> "● Ready"
+                                    else -> "● Offline"
+                                },
                             )
                         }
-                        StatusPill(
-                            connected = activePeer?.connected == true,
-                            text = when {
-                                activePeer?.connected == true -> {
-                                    val r = if (activePeer.linkKind.contains("Direct", ignoreCase = true)) {
-                                        "Direct"
-                                    } else {
-                                        activePeer.linkKind.ifBlank { "Relay" }
-                                    }
-                                    "● Connected · $r"
-                                }
-                                state.online -> "● Ready"
-                                else -> "● Offline"
-                            },
-                        )
-                    }
-                },
-            )
+                    },
+                )
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+            }
         },
         bottomBar = {
             Column {
@@ -351,20 +363,26 @@ fun PhoneBridgeApp(
                 NavigationBar(containerColor = BridgePalette.Sidebar) {
                     val items = listOf("Overview", "Activity", "Files", "Remote", "Devices")
                     items.forEachIndexed { idx, label ->
+                        val selected = tab == idx
                         NavigationBarItem(
-                            selected = tab == idx,
+                            selected = selected,
                             onClick = { tab = idx },
                             icon = {
-                                Text(
-                                    label.take(1),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
+                                NavTabGlyph(
+                                    index = idx,
+                                    tint = if (selected) BridgePalette.AccentDarkInk else BridgePalette.MutedInk,
                                 )
                             },
-                            label = { Text(label, fontSize = 11.sp) },
+                            label = {
+                                Text(
+                                    label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                            },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = BridgePalette.AccentDarkInk,
-                                selectedTextColor = BridgePalette.Ink,
+                                selectedTextColor = BridgePalette.AccentBright,
                                 indicatorColor = BridgePalette.Accent,
                                 unselectedIconColor = BridgePalette.MutedInk,
                                 unselectedTextColor = BridgePalette.MutedInk,
@@ -389,7 +407,7 @@ fun PhoneBridgeApp(
                     border = BorderStroke(1.dp, BridgePalette.Accent),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -400,7 +418,23 @@ fun PhoneBridgeApp(
             }
 
             if (feedback.isNotEmpty()) {
-                Text(feedback, color = BridgePalette.Accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                val isErr = feedback.contains("failed", ignoreCase = true) || feedback.contains("error", ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isErr) BridgePalette.Amber.copy(alpha = 0.16f) else BridgePalette.Accent.copy(alpha = 0.14f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isErr) BridgePalette.Amber.copy(alpha = 0.50f) else BridgePalette.Accent.copy(alpha = 0.45f),
+                    ),
+                ) {
+                    Text(
+                        text = feedback,
+                        color = if (isErr) BridgePalette.Amber else BridgePalette.AccentBright,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
             }
 
             when (tab) {
@@ -644,6 +678,7 @@ fun PhoneBridgeApp(
                     onValueChange = { pastedQr = it },
                     label = { Text("QR payload") },
                     maxLines = 5,
+                    colors = bridgeTextFieldColors(),
                 )
             },
             confirmButton = {
@@ -657,7 +692,7 @@ fun PhoneBridgeApp(
                             onFailure = { "Pairing failed: ${it.message}" },
                         )
                     }
-                }) { Text("Pair", color = BridgePalette.Accent, fontWeight = FontWeight.Bold) }
+                }) { Text("Pair", color = BridgePalette.AccentBright, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showPasteDialog = false }) {
@@ -669,17 +704,88 @@ fun PhoneBridgeApp(
 }
 
 @Composable
+private fun NavTabGlyph(index: Int, tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val sw = 1.8.dp.toPx()
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        when (index) {
+            0 -> { // Overview: house
+                val p = Path().apply {
+                    moveTo(w * 0.14f, h * 0.48f)
+                    lineTo(w * 0.50f, h * 0.14f)
+                    lineTo(w * 0.86f, h * 0.48f)
+                    lineTo(w * 0.86f, h * 0.86f)
+                    lineTo(w * 0.14f, h * 0.86f)
+                    close()
+                }
+                drawPath(p, color = tint, style = stroke)
+            }
+            1 -> { // Activity: bell
+                val p = Path().apply {
+                    moveTo(w * 0.24f, h * 0.72f)
+                    lineTo(w * 0.24f, h * 0.45f)
+                    quadraticTo(w * 0.24f, h * 0.16f, w * 0.50f, h * 0.16f)
+                    quadraticTo(w * 0.76f, h * 0.16f, w * 0.76f, h * 0.45f)
+                    lineTo(w * 0.76f, h * 0.72f)
+                    lineTo(w * 0.86f, h * 0.72f)
+                    lineTo(w * 0.14f, h * 0.72f)
+                    close()
+                }
+                drawPath(p, color = tint, style = stroke)
+                drawLine(tint, Offset(w * 0.42f, h * 0.86f), Offset(w * 0.58f, h * 0.86f), sw, StrokeCap.Round)
+            }
+            2 -> { // Files: folder
+                val p = Path().apply {
+                    moveTo(w * 0.12f, h * 0.22f)
+                    lineTo(w * 0.44f, h * 0.22f)
+                    lineTo(w * 0.54f, h * 0.34f)
+                    lineTo(w * 0.88f, h * 0.34f)
+                    lineTo(w * 0.88f, h * 0.82f)
+                    lineTo(w * 0.12f, h * 0.82f)
+                    close()
+                }
+                drawPath(p, color = tint, style = stroke)
+            }
+            3 -> { // Remote: touchpad card
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.12f, h * 0.18f),
+                    size = Size(w * 0.76f, h * 0.64f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.14f, h * 0.64f), Offset(w * 0.86f, h * 0.64f), sw * 0.85f)
+                drawLine(tint, Offset(w * 0.50f, h * 0.64f), Offset(w * 0.50f, h * 0.80f), sw * 0.85f)
+            }
+            else -> { // Devices: phone + screen notch
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.26f, h * 0.12f),
+                    size = Size(w * 0.48f, h * 0.76f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.43f, h * 0.74f), Offset(w * 0.57f, h * 0.74f), sw, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
 private fun BridgeCard(
+    modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(16.dp),
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = BridgePalette.Card, contentColor = BridgePalette.Ink),
         border = BorderStroke(1.dp, BridgePalette.CardBorder),
     ) {
-        Column(modifier = Modifier.padding(padding)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(padding)) {
             content()
         }
     }
@@ -690,7 +796,7 @@ private fun MicroHeader(text: String) {
     Text(
         text = text.uppercase(),
         fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         letterSpacing = 0.8.sp,
         color = BridgePalette.MutedInk,
     )
@@ -698,9 +804,9 @@ private fun MicroHeader(text: String) {
 
 @Composable
 private fun StatusPill(connected: Boolean, text: String) {
-    val bg = if (connected) BridgePalette.Accent.copy(alpha = 0.12f) else BridgePalette.MutedInk.copy(alpha = 0.12f)
-    val border = if (connected) BridgePalette.Accent.copy(alpha = 0.25f) else BridgePalette.MutedInk.copy(alpha = 0.25f)
-    val fg = if (connected) BridgePalette.Accent else BridgePalette.MutedInk
+    val bg = if (connected) BridgePalette.Accent.copy(alpha = 0.16f) else BridgePalette.ButtonBg
+    val border = if (connected) BridgePalette.Accent.copy(alpha = 0.52f) else BridgePalette.ButtonBorder
+    val fg = if (connected) BridgePalette.AccentBright else BridgePalette.BodyInk
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = bg,
@@ -711,6 +817,8 @@ private fun StatusPill(connected: Boolean, text: String) {
             color = fg,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -725,15 +833,17 @@ private fun SubtleButton(
     onClick: () -> Unit,
 ) {
     OutlinedButton(
-        modifier = modifier,
+        modifier = modifier.defaultMinSize(minHeight = 36.dp),
         enabled = enabled,
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = BridgePalette.ButtonBg,
             contentColor = BridgePalette.Ink,
+            disabledContainerColor = BridgePalette.DisabledBg,
+            disabledContentColor = BridgePalette.DisabledInk,
         ),
-        border = BorderStroke(1.dp, BridgePalette.ButtonBorder),
+        border = BorderStroke(1.dp, if (enabled) BridgePalette.ButtonBorder else BridgePalette.DisabledBorder),
         contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
         Text(
@@ -751,15 +861,19 @@ private fun AccentButton(
     text: String,
     enabled: Boolean = true,
     horizontalPadding: Dp = 14.dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Button(
+        modifier = modifier.defaultMinSize(minHeight = 36.dp),
         enabled = enabled,
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = BridgePalette.Accent,
             contentColor = BridgePalette.AccentDarkInk,
+            disabledContainerColor = BridgePalette.DisabledBg,
+            disabledContentColor = BridgePalette.DisabledInk,
         ),
         contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
@@ -881,13 +995,13 @@ private fun OverviewTab(
 
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    BridgeCard {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    BridgeCard(modifier = Modifier.fillMaxHeight()) {
                         MicroHeader("ROUTE")
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = when {
                                 activePeer?.connected != true -> "Offline"
@@ -898,6 +1012,7 @@ private fun OverviewTab(
                             fontWeight = FontWeight.Bold,
                             color = BridgePalette.Ink,
                         )
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (activePeer?.connected == true) "Peer-to-peer" else "No active link",
                             fontSize = 12.sp,
@@ -905,10 +1020,10 @@ private fun OverviewTab(
                         )
                     }
                 }
-                Box(modifier = Modifier.weight(1f)) {
-                    BridgeCard {
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    BridgeCard(modifier = Modifier.fillMaxHeight()) {
                         MicroHeader("ENDPOINT ID")
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         val shownId = state.endpointId.ifEmpty { "—" }
                         Text(
                             text = shortEndpointId(shownId),
@@ -919,8 +1034,8 @@ private fun OverviewTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(6.dp))
-                        SubtleButton("Copy full ID", enabled = state.endpointId.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        SubtleButton("Copy ID", enabled = state.endpointId.isNotEmpty(), horizontalPadding = 12.dp) {
                             onCopyId(state.endpointId)
                         }
                     }
@@ -1032,23 +1147,23 @@ private fun AudioRouteRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BridgePalette.Ink)
-            Text(subtitle, fontSize = 12.sp, color = BridgePalette.MutedInk)
+            Text(subtitle, fontSize = 12.5.sp, color = BridgePalette.MutedInk)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (selectedTarget != "laptop") {
-                AccentButton("Phone", enabled = enabled, horizontalPadding = 12.dp) {
+                AccentButton("Phone", enabled = enabled, horizontalPadding = 10.dp, modifier = Modifier.width(84.dp)) {
                     onSelect("phone")
                 }
-                SubtleButton("Laptop", enabled = enabled, horizontalPadding = 12.dp) {
+                SubtleButton("Laptop", enabled = enabled, horizontalPadding = 10.dp, modifier = Modifier.width(84.dp)) {
                     onSelect("laptop")
                 }
             } else {
-                SubtleButton("Phone", enabled = enabled, horizontalPadding = 12.dp) {
+                SubtleButton("Phone", enabled = enabled, horizontalPadding = 10.dp, modifier = Modifier.width(84.dp)) {
                     onSelect("phone")
                 }
-                AccentButton("Laptop", enabled = enabled, horizontalPadding = 12.dp) {
+                AccentButton("Laptop", enabled = enabled, horizontalPadding = 10.dp, modifier = Modifier.width(84.dp)) {
                     onSelect("laptop")
                 }
             }
@@ -1069,11 +1184,15 @@ private fun PermissionRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BridgePalette.Ink)
-            Text(subtitle, fontSize = 12.sp, color = BridgePalette.MutedInk)
+            Text(subtitle, fontSize = 12.5.sp, color = BridgePalette.MutedInk)
         }
-        SubtleButton(actionLabel, enabled = enabled, onClick = onAction)
+        if (!enabled) {
+            StatusPill(connected = true, text = actionLabel)
+        } else {
+            SubtleButton(actionLabel, enabled = true, onClick = onAction)
+        }
     }
 }
 
@@ -1091,8 +1210,8 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
                     Box(
                         modifier = Modifier
                             .size(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(androidx.compose.ui.graphics.Color(0xFF1B2B44)),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(BridgePalette.ArtBg),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("♫", color = BridgePalette.Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -1129,14 +1248,16 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.weight(1f)) { SubtleButton("Prev") { onCommand("previous") } }
-                    Box(Modifier.weight(1f)) {
-                        AccentButton(if (media?.playing == true) "Pause" else "Play") {
-                            onCommand("play_pause")
-                        }
+                    SubtleButton("Prev", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { onCommand("previous") }
+                    AccentButton(
+                        text = if (media?.playing == true) "Pause" else "Play",
+                        horizontalPadding = 6.dp,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        onCommand("play_pause")
                     }
-                    Box(Modifier.weight(1f)) { SubtleButton("Next") { onCommand("next") } }
-                    Box(Modifier.weight(1f)) { SubtleButton("Stop") { onCommand("stop") } }
+                    SubtleButton("Next", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { onCommand("next") }
+                    SubtleButton("Stop", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { onCommand("stop") }
                 }
             }
         }
@@ -1188,7 +1309,7 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
                 BridgeCard(padding = PaddingValues(0.dp)) {
                     state.recentNotifications.take(10).forEachIndexed { idx, n ->
                         if (idx > 0) HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Text(
                                 text = if (n.title.isNotBlank()) "${n.appName} · ${n.title}" else n.appName,
                                 fontSize = 13.5.sp,
@@ -1201,7 +1322,7 @@ private fun ActivityTab(state: BridgeUiState, onCommand: (String) -> Unit) {
                                 Text(
                                     text = n.text,
                                     fontSize = 12.sp,
-                                    color = BridgePalette.MutedInk,
+                                    color = BridgePalette.BodyInk,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1225,12 +1346,12 @@ private fun FilesTab(
         if (activePeer != null && !activePeer.capabilities.fileTransfer) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = BridgePalette.Amber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1238,7 +1359,7 @@ private fun FilesTab(
                             "File transfer is off for ${activePeer.name}.",
                             color = BridgePalette.Amber,
                             fontSize = 12.5.sp,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
                         )
                         SubtleButton("Enable") { onEnableFileTransfer(activePeer.endpointId) }
                     }
@@ -1251,7 +1372,7 @@ private fun FilesTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
+                    .background(BridgePalette.Recessed)
                     .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(12.dp))
                     .padding(horizontal = 20.dp, vertical = 24.dp),
                 contentAlignment = Alignment.Center,
@@ -1336,7 +1457,7 @@ private fun FilesTab(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 13.5.sp,
                                         color = BridgePalette.Ink,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        modifier = Modifier.weight(1f).padding(end = 12.dp),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1369,9 +1490,9 @@ private fun TouchpadSurface(
     val hostView = LocalView.current
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(androidx.compose.ui.graphics.Color(0xFF0F141B))
-            .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(BridgePalette.Recessed)
+            .border(1.dp, BridgePalette.ButtonBorder, RoundedCornerShape(12.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     hostView.parent?.requestDisallowInterceptTouchEvent(true)
@@ -1518,7 +1639,7 @@ private fun TouchpadFullscreenOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -1541,7 +1662,7 @@ private fun TouchpadFullscreenOverlay(
 
             if (activePeer != null && !activePeer.capabilities.remoteInput) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = BridgePalette.Amber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
                 ) {
@@ -1554,7 +1675,7 @@ private fun TouchpadFullscreenOverlay(
                             "Remote input is off for ${activePeer.name}.",
                             color = BridgePalette.Amber,
                             fontSize = 12.sp,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
                         )
                         SubtleButton("Enable", horizontalPadding = 10.dp) { onEnableInput(activePeer.endpointId) }
                     }
@@ -1605,12 +1726,12 @@ private fun RemoteTab(
         if (activePeer != null && !activePeer.capabilities.remoteInput) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = BridgePalette.Amber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1618,7 +1739,7 @@ private fun RemoteTab(
                             "Remote input is off for ${activePeer.name}.",
                             color = BridgePalette.Amber,
                             fontSize = 12.5.sp,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
                         )
                         SubtleButton("Enable") { onEnableInput(activePeer.endpointId) }
                     }
@@ -1630,7 +1751,7 @@ private fun RemoteTab(
             item {
                 val isErr = state.lastCommandFeedback.startsWith("Rejected:")
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = (if (isErr) BridgePalette.Amber else BridgePalette.Accent).copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, (if (isErr) BridgePalette.Amber else BridgePalette.Accent).copy(alpha = 0.35f)),
                 ) {
@@ -1638,7 +1759,7 @@ private fun RemoteTab(
                         text = state.lastCommandFeedback,
                         color = if (isErr) BridgePalette.Amber else BridgePalette.Accent,
                         fontSize = 12.5.sp,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -1651,7 +1772,7 @@ private fun RemoteTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Box(Modifier.weight(1f).padding(end = 12.dp)) {
                         MicroHeader(if (activeFingers > 0) "TOUCHPAD · $activeFingers FINGER${if (activeFingers > 1) "S" else ""}" else "TOUCHPAD")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1688,6 +1809,7 @@ private fun RemoteTab(
                         onValueChange = { typedText = it },
                         placeholder = { Text("Type text to send...", fontSize = 13.sp) },
                         singleLine = true,
+                        colors = bridgeTextFieldColors(),
                         modifier = Modifier.weight(1f),
                     )
                     AccentButton("Send") {
@@ -1707,10 +1829,10 @@ private fun RemoteTab(
                         PhoneBridgeService.sendKeyLinux(code, true)
                         PhoneBridgeService.sendKeyLinux(code, false)
                     }
-                    Box(Modifier.weight(1f)) { SubtleButton("Esc") { tapKey(1u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("Tab") { tapKey(15u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("Bksp") { tapKey(14u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("Enter") { tapKey(28u) } }
+                    SubtleButton("Esc", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(1u) }
+                    SubtleButton("Tab", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(15u) }
+                    SubtleButton("Bksp", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(14u) }
+                    SubtleButton("Enter", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(28u) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -1721,10 +1843,10 @@ private fun RemoteTab(
                         PhoneBridgeService.sendKeyLinux(code, true)
                         PhoneBridgeService.sendKeyLinux(code, false)
                     }
-                    Box(Modifier.weight(1f)) { SubtleButton("←") { tapKey(105u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("↑") { tapKey(103u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("↓") { tapKey(108u) } }
-                    Box(Modifier.weight(1f)) { SubtleButton("→") { tapKey(106u) } }
+                    SubtleButton("←", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(105u) }
+                    SubtleButton("↑", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(103u) }
+                    SubtleButton("↓", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(108u) }
+                    SubtleButton("→", horizontalPadding = 6.dp, modifier = Modifier.weight(1f)) { tapKey(106u) }
                 }
             }
         }
@@ -1732,12 +1854,12 @@ private fun RemoteTab(
         if (activePeer != null && !activePeer.capabilities.remoteCommands) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = BridgePalette.Amber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, BridgePalette.Amber.copy(alpha = 0.35f)),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1745,7 +1867,7 @@ private fun RemoteTab(
                             "Remote commands are off for ${activePeer.name}.",
                             color = BridgePalette.Amber,
                             fontSize = 12.5.sp,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
                         )
                         SubtleButton("Enable") { onEnableCommands(activePeer.endpointId) }
                     }
@@ -1775,7 +1897,7 @@ private fun RemoteTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                     Text(cmd.label, color = BridgePalette.Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                                     Text(cmd.commandId, fontFamily = FontFamily.Monospace, color = BridgePalette.MutedInk, fontSize = 11.sp)
                                 }
@@ -1831,7 +1953,7 @@ private fun DevicesTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(peer.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BridgePalette.Ink)
                             Text(
                                 shortEndpointId(peer.endpointId),
@@ -1847,10 +1969,10 @@ private fun DevicesTab(
                                     onClick = { onRevoke(peer) },
                                     shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = BridgePalette.Card,
+                                        containerColor = BridgePalette.DangerBg,
                                         contentColor = BridgePalette.Danger,
                                     ),
-                                    border = BorderStroke(1.dp, BridgePalette.Danger.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, BridgePalette.DangerBorder.copy(alpha = 0.65f)),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text("Revoke", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1915,7 +2037,7 @@ private fun DevicesTab(
                         if (peer.capabilities.screenMirror) {
                             HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1923,7 +2045,7 @@ private fun DevicesTab(
                                     "Desktop app launcher icons",
                                     fontSize = 13.sp,
                                     color = BridgePalette.MutedInk,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    modifier = Modifier.weight(1f).padding(end = 12.dp),
                                 )
                                 SubtleButton("Sync apps") { onSyncApps() }
                             }
@@ -1943,7 +2065,7 @@ private fun DevicesTab(
                         if (peer.capabilities.calls || peer.capabilities.sms) {
                             HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1951,7 +2073,7 @@ private fun DevicesTab(
                                     "Contact names & numbers",
                                     fontSize = 13.sp,
                                     color = BridgePalette.MutedInk,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    modifier = Modifier.weight(1f).padding(end = 12.dp),
                                 )
                                 SubtleButton("Sync contacts") { onSyncContacts() }
                             }
@@ -1975,19 +2097,19 @@ private fun CapabilityRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BridgePalette.Ink)
-            Text(subtitle, fontSize = 12.sp, color = BridgePalette.MutedInk)
+            Text(subtitle, fontSize = 12.5.sp, color = BridgePalette.MutedInk)
         }
         Switch(
             checked = checked,
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                checkedThumbColor = BridgePalette.Ink,
                 checkedTrackColor = BridgePalette.Accent,
-                uncheckedThumbColor = androidx.compose.ui.graphics.Color.White,
+                uncheckedThumbColor = BridgePalette.Ink,
                 uncheckedTrackColor = BridgePalette.Track,
-                uncheckedBorderColor = BridgePalette.Track,
+                uncheckedBorderColor = BridgePalette.TrackBorder,
             ),
         )
     }
