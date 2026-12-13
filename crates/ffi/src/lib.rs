@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -22,17 +22,21 @@ use phonebridge_core::{
     pairing::now_unix_ms,
     proto::{
         AndroidAppEntry, AndroidAppList, AudioRoutingSetRequest, AudioStreamKind, BatteryStatus,
-        Body, CallAudioTarget, ContactEntry, ContactList, FileAccept, FileDone, KeyEvent,
-        KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost, Ping,
-        PointerEvent, PointerEventKind, Pong, RemoteCommandExec, SmsMessageItem,
+        Body, CallAudioTarget, ContactEntry, ContactList, FileAccept, FileDone, FsEntry,
+        FsListResponse, FsManifest, FsMutateResponse, FsReadResponse, FsRoot, FsStatResponse,
+        FsWriteResponse,
+        KeyEvent, KeyEventKind, MediaCommand, MediaState, NotificationDismiss, NotificationPost,
+        Ping, PointerEvent, PointerEventKind, Pong, RemoteCommandExec, SmsMessageItem,
         SmsMessagesResponse, SmsSendResult, SmsThreadSummary, SmsThreadsResponse,
+        SyncChanged, SyncEntry as ProtoSyncEntry,
     },
     sanitize::{
-        is_valid_png_icon, sanitize_desktop_text, sanitize_dial_number, validate_package_name,
+        is_valid_png_icon, jail_join, sanitize_desktop_text, sanitize_dial_number,
+        sanitize_rel_path, validate_package_name,
     },
     transfer::{
-        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done, build_file_offer,
-        stream_file_chunks,
+        IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done,
+        build_file_offer_rel, stream_file_chunks,
     },
 };
 use tokio::{
@@ -94,6 +98,8 @@ pub struct CapabilityState {
     pub screen_mirror: bool,
     pub calls: bool,
     pub sms: bool,
+    pub filesystem_mount: bool,
+    pub adb_tunnel: bool,
 }
 
 impl From<&Capabilities> for CapabilityState {
@@ -111,6 +117,8 @@ impl From<&Capabilities> for CapabilityState {
             screen_mirror: c.screen_mirror,
             calls: c.calls,
             sms: c.sms,
+            filesystem_mount: c.filesystem_mount,
+            adb_tunnel: c.adb_tunnel,
         }
     }
 }
@@ -233,6 +241,8 @@ pub enum IncomingEvent {
         bluetooth_connected: bool,
         a2dp_connected: bool,
     },
+    CameraPullRequested { rel_path: String },
+    SyncChanged,
 }
 
 /// Generates a fresh 64-byte identity secret blob for Android Keystore AES encryption.
@@ -350,6 +360,8 @@ struct NodeInner {
     node: Arc<IrohNode>,
     store: Arc<FilePeerStore>,
     downloads_dir: PathBuf,
+    sync_db: Arc<std::sync::Mutex<phonebridge_sync::SyncDb>>,
+    camera_manifest: Arc<std::sync::Mutex<Vec<ProtoSyncEntry>>>,
     device_name: String,
     peers: RwLock<HashMap<EndpointId, LivePeer>>,
     pending_pings: Mutex<HashMap<u64, oneshot::Sender<Pong>>>,
@@ -372,6 +384,308 @@ impl NodeInner {
             q.pop_front();
         }
         q.push_back(ev);
+    }
+
+    fn jail_path(&self, rel: &str) -> Result<PathBuf, String> {
+        let clean = sanitize_rel_path(rel).map_err(|e| e.to_string())?;
+        Ok(jail_join(&self.downloads_dir, &clean))
+    }
+
+    fn fs_read_range(&self, rel: &str, offset: u64, length: u64) -> FsReadResponse {
+        use std::io::{Read, Seek, SeekFrom};
+        let fail = |e: String| FsReadResponse { data: vec![], eof: true, error: e };
+        let path = match self.jail_path(rel) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        let mut file = match fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) => return fail(e.to_string()),
+        };
+        if file.seek(SeekFrom::Start(offset)).is_err() {
+            return FsReadResponse { data: vec![], eof: true, error: String::new() };
+        }
+        let want = length.min(256 * 1024) as usize;
+        let mut buf = vec![0u8; want];
+        match file.read(&mut buf) {
+            Ok(n) => {
+                buf.truncate(n);
+                FsReadResponse { data: buf, eof: (n as u64) < length, error: String::new() }
+            }
+            Err(e) => fail(e.to_string()),
+        }
+    }
+
+    fn fs_write_at(&self, rel: &str, offset: u64, data: &[u8]) -> FsWriteResponse {
+        use std::io::{Seek, SeekFrom, Write};
+        let fail = |e: String| FsWriteResponse { ok: false, error: e };
+        let path = match self.jail_path(rel) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return fail(e.to_string());
+            }
+        }
+        let mut file = match fs::OpenOptions::new().write(true).create(true).open(&path) {
+            Ok(f) => f,
+            Err(e) => return fail(e.to_string()),
+        };
+        if file.seek(SeekFrom::Start(offset)).is_err() {
+            return FsWriteResponse { ok: true, error: String::new() };
+        }
+        match file.write_all(data) {
+            Ok(()) => FsWriteResponse { ok: true, error: String::new() },
+            Err(e) => fail(e.to_string()),
+        }
+    }
+
+    fn fs_mutate(&self, kind: i32, rel: &str, target: &str, size: u64, mtime_ms: i64) -> FsMutateResponse {
+        // kind: 1=mkdir 2=unlink-to-trash 3=rename 4=rmdir(only if empty)
+        //       5=truncate 6=create-file 7=set-times 8=sync-file
+        let ok = |error: String| FsMutateResponse { ok: error.is_empty(), error };
+        let trash_move = |root: &Path, p: &Path| -> std::io::Result<()> {
+            let trash = root.join(".phonebridge-trash");
+            fs::create_dir_all(&trash)?;
+            let flat = p
+                .strip_prefix(root)
+                .unwrap_or(p)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join("_");
+            let dst = trash.join(format!("{}-{flat}", now_unix_ms()));
+            fs::rename(p, &dst)
+        };
+        let path = match self.jail_path(rel) {
+            Ok(p) => p,
+            Err(e) => return ok(e),
+        };
+        match kind {
+            1 => match fs::create_dir_all(&path) {
+                Ok(()) => ok(String::new()),
+                Err(e) => ok(e.to_string()),
+            },
+            2 => {
+                if !path.exists() {
+                    return ok("not found".into());
+                }
+                if path.is_dir() {
+                    return ok("is a directory".into());
+                }
+                match trash_move(&self.downloads_dir, &path) {
+                    Ok(()) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            3 => {
+                let dest = match self.jail_path(target) {
+                    Ok(p) => p,
+                    Err(e) => return ok(e),
+                };
+                if !path.exists() {
+                    return ok("not found".into());
+                }
+                if let Some(parent) = dest.parent() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        return ok(e.to_string());
+                    }
+                }
+                if dest.is_file() {
+                    if let Err(e) = trash_move(&self.downloads_dir, &dest) {
+                        return ok(e.to_string());
+                    }
+                }
+                match fs::rename(&path, &dest) {
+                    Ok(()) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            4 => match fs::remove_dir(&path) {
+                Ok(()) => ok(String::new()),
+                Err(e) => ok(e.to_string()),
+            },
+            5 => {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .open(&path)
+                    .and_then(|f| f.set_len(size))
+                {
+                    Ok(()) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            6 => {
+                if let Some(parent) = path.parent() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        return ok(e.to_string());
+                    }
+                }
+                match fs::OpenOptions::new().write(true).create(true).open(&path) {
+                    Ok(_) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            7 => {
+                use std::time::{Duration, UNIX_EPOCH};
+                let file = match fs::OpenOptions::new().write(true).open(&path) {
+                    Ok(f) => f,
+                    Err(e) => return ok(e.to_string()),
+                };
+                let when = UNIX_EPOCH + Duration::from_millis(mtime_ms.max(0) as u64);
+                let times = fs::FileTimes::new().set_modified(when);
+                match file.set_times(times) {
+                    Ok(()) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            8 => {
+                let file = match fs::OpenOptions::new().write(true).open(&path) {
+                    Ok(f) => f,
+                    Err(e) => return ok(e.to_string()),
+                };
+                match file.sync_all() {
+                    Ok(()) => ok(String::new()),
+                    Err(e) => ok(e.to_string()),
+                }
+            }
+            _ => ok("unknown FsMutate kind".into()),
+        }
+    }
+
+    async fn fs_reply(&self, link: &Arc<IrohLink>, reply_to: u64, body: Body) {
+        let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let env = Envelope {
+            version: PROTOCOL_VERSION,
+            id,
+            reply_to,
+            body: Some(body),
+        };
+        let _ = link.send_envelope(&env).await;
+    }
+
+    /// Streams a local file to `link`'s peer (used for sync/camera pulls).
+    /// Returns the transfer id immediately; progress is tracked in `transfers`.
+    async fn push_file(
+        self: &Arc<Self>,
+        link: &Arc<IrohLink>,
+        file_path: PathBuf,
+        rel_path: String,
+    ) -> Result<String, String> {
+        let transfer_id = format!("tx-{}", now_unix_ms());
+        let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
+        let (offer_env, expected_hash, total_bytes, safe_name) =
+            build_file_offer_rel(transfer_id.clone(), &file_path, &rel_path, msg_id)
+                .map_err(|e| e.to_string())?;
+        self.transfers.write().await.insert(
+            transfer_id.clone(),
+            TransferStatus {
+                transfer_id: transfer_id.clone(),
+                direction: "send".into(),
+                file_name: safe_name,
+                bytes_done: 0,
+                total_bytes,
+                state: "offering".into(),
+                saved_path: Some(file_path.display().to_string()),
+                error: None,
+            },
+        );
+        let (acc_tx, acc_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
+        self.pending_offers
+            .lock()
+            .await
+            .insert(transfer_id.clone(), acc_tx);
+        self.pending_done
+            .lock()
+            .await
+            .insert(transfer_id.clone(), done_tx);
+        if let Err(err) = link.send_envelope(&offer_env).await {
+            self.pending_offers.lock().await.remove(&transfer_id);
+            self.pending_done.lock().await.remove(&transfer_id);
+            return Err(err.to_string());
+        }
+        let inner = self.clone();
+        let link = link.clone();
+        let tid = transfer_id.clone();
+        tokio::spawn(async move {
+            let acc = match tokio::time::timeout(Duration::from_secs(15), acc_rx).await {
+                Ok(Ok(a)) => a,
+                _ => {
+                    inner.pending_offers.lock().await.remove(&tid);
+                    inner.pending_done.lock().await.remove(&tid);
+                    if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                        st.state = "failed".into();
+                        st.error = Some("offer timed out".into());
+                    }
+                    return;
+                }
+            };
+            if !acc.accepted {
+                inner.pending_done.lock().await.remove(&tid);
+                if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                    st.state = "rejected".into();
+                    st.error = Some(acc.reason);
+                }
+                return;
+            }
+            if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                st.state = "sending".into();
+                st.bytes_done = acc.resume_offset;
+            }
+            let transfers = inner.transfers.clone();
+            let tid_prog = tid.clone();
+            if let Err(err) = stream_file_chunks(
+                &*link,
+                &tid,
+                &file_path,
+                acc.resume_offset,
+                &inner.next_msg_id,
+                move |done| {
+                    if let Ok(mut map) = transfers.try_write() {
+                        if let Some(st) = map.get_mut(&tid_prog) {
+                            st.bytes_done = done;
+                        }
+                    }
+                },
+            )
+            .await
+            {
+                inner.pending_done.lock().await.remove(&tid);
+                if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                    st.state = "failed".into();
+                    st.error = Some(err.to_string());
+                }
+                return;
+            }
+            match tokio::time::timeout(Duration::from_secs(30), done_rx).await {
+                Ok(Ok(done)) if done.ok && done.blake3_hash == expected_hash.as_slice() => {
+                    if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                        st.bytes_done = total_bytes;
+                        st.state = "completed".into();
+                    }
+                }
+                Ok(Ok(done)) => {
+                    if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                        st.state = "failed".into();
+                        st.error = Some(done.reason);
+                    }
+                }
+                _ => {
+                    inner.pending_done.lock().await.remove(&tid);
+                    if let Some(st) = inner.transfers.write().await.get_mut(&tid) {
+                        st.state = "failed".into();
+                        st.error = Some("completion ack timed out".into());
+                    }
+                }
+            }
+        });
+        Ok(transfer_id)
     }
 
     async fn accept_loop(self: Arc<Self>) {
@@ -458,7 +772,7 @@ impl NodeInner {
         }
     }
 
-    async fn dispatch(&self, link: &Arc<IrohLink>, env: Envelope) {
+    async fn dispatch(self: &Arc<Self>, link: &Arc<IrohLink>, env: Envelope) {
         let peer_id = link.remote_id();
         let Some(dev) = self.store.get(&peer_id.to_string()) else {
             link.close("unknown peer").await;
@@ -548,14 +862,19 @@ impl NodeInner {
             }
             Some(Body::FileOffer(offer)) => {
                 let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                if !dev.capabilities.file_transfer {
+                let cap_ok = if offer.rel_path.is_empty() {
+                    dev.capabilities.file_transfer
+                } else {
+                    dev.capabilities.filesystem_mount
+                };
+                if !cap_ok {
                     let reject = build_file_accept(
                         msg_id,
                         env.id,
                         offer.transfer_id,
                         false,
                         0,
-                        "file_transfer capability disabled on phone".into(),
+                        "required capability disabled on phone".into(),
                     );
                     let _ = link.send_envelope(&reject).await;
                     return;
@@ -668,6 +987,140 @@ impl NodeInner {
                     bluetooth_connected: s.bluetooth_connected,
                     a2dp_connected: s.a2dp_connected,
                 });
+            }
+            Some(Body::FsListRequest(r)) if dev.capabilities.filesystem_mount => {
+                let resp = match self.jail_path(&r.path) {
+                    Ok(p) => match fs::read_dir(&p) {
+                        Ok(rd) => {
+                            let mut entries = Vec::new();
+                            for entry in rd.flatten() {
+                                let name = entry.file_name().to_string_lossy().to_string();
+                                if phonebridge_sync::db::is_skipped_dir(&name) {
+                                    continue;
+                                }
+                                let Ok(meta) = entry.metadata() else { continue };
+                                entries.push(FsEntry {
+                                    name,
+                                    is_dir: meta.is_dir(),
+                                    size: meta.len(),
+                                    mtime_ms: meta
+                                        .modified()
+                                        .ok()
+                                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                        .map(|d| d.as_millis() as i64)
+                                        .unwrap_or(0),
+                                });
+                            }
+                            FsListResponse { entries, error: String::new() }
+                        }
+                        Err(e) => FsListResponse { entries: vec![], error: e.to_string() },
+                    },
+                    Err(e) => FsListResponse { entries: vec![], error: e },
+                };
+                self.fs_reply(link, env.id, Body::FsListResponse(resp)).await;
+            }
+            Some(Body::FsStatRequest(r)) if dev.capabilities.filesystem_mount => {
+                let resp = match self.jail_path(&r.path) {
+                    Ok(p) => match fs::metadata(&p) {
+                        Ok(meta) => FsStatResponse {
+                            exists: true,
+                            is_dir: meta.is_dir(),
+                            size: meta.len(),
+                            mtime_ms: meta
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_millis() as i64)
+                                .unwrap_or(0),
+                            error: String::new(),
+                        },
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FsStatResponse {
+                            exists: false,
+                            is_dir: false,
+                            size: 0,
+                            mtime_ms: 0,
+                            error: String::new(),
+                        },
+                        Err(e) => FsStatResponse {
+                            exists: false,
+                            is_dir: false,
+                            size: 0,
+                            mtime_ms: 0,
+                            error: e.to_string(),
+                        },
+                    },
+                    Err(e) => FsStatResponse {
+                        exists: false,
+                        is_dir: false,
+                        size: 0,
+                        mtime_ms: 0,
+                        error: e,
+                    },
+                };
+                self.fs_reply(link, env.id, Body::FsStatResponse(resp)).await;
+            }
+            Some(Body::FsReadRequest(r)) if dev.capabilities.filesystem_mount => {
+                let resp = self.fs_read_range(&r.path, r.offset, r.length);
+                self.fs_reply(link, env.id, Body::FsReadResponse(resp)).await;
+            }
+            Some(Body::FsMutateRequest(r)) if dev.capabilities.filesystem_mount => {
+                let resp = self.fs_mutate(r.kind, &r.path, &r.target_path, r.size, r.mtime_ms);
+                self.fs_reply(link, env.id, Body::FsMutateResponse(resp)).await;
+            }
+            Some(Body::FsWriteRequest(r)) if dev.capabilities.filesystem_mount => {
+                let resp = self.fs_write_at(&r.path, r.offset, &r.data);
+                self.fs_reply(link, env.id, Body::FsWriteResponse(resp)).await;
+            }
+            Some(Body::FsManifestRequest(r)) if dev.capabilities.filesystem_mount => {
+                let entries = if r.root == FsRoot::Camera as i32 {
+                    self.camera_manifest.lock().expect("camera manifest lock").clone()
+                } else {
+                    let known = {
+                        let db = self.sync_db.lock().expect("sync db lock");
+                        db.records().unwrap_or_default()
+                    };
+                    match phonebridge_sync::scan_dir_with_cache(&self.downloads_dir, &known) {
+                        Ok(scan) => {
+                            let db = self.sync_db.lock().expect("sync db lock");
+                            let _ = db.observe_scan(&scan);
+                            match db.records() {
+                                Ok(recs) => recs
+                                    .into_values()
+                                    .map(|rec| ProtoSyncEntry {
+                                        rel_path: rec.rel_path,
+                                        size: rec.size,
+                                        mtime_ms: rec.mtime_ms,
+                                        blake3: hex::decode(&rec.blake3).unwrap_or_default(),
+                                        vector: rec.vector.into_iter().collect(),
+                                        tombstone: rec.tombstone,
+                                    })
+                                    .collect(),
+                                Err(_) => Vec::new(),
+                            }
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                };
+                let resp = FsManifest { root: r.root, entries };
+                self.fs_reply(link, env.id, Body::FsManifest(resp)).await;
+            }
+            Some(Body::FsPullRequest(r)) if dev.capabilities.filesystem_mount => {
+                if r.root == FsRoot::Camera as i32 {
+                    self.push_event(IncomingEvent::CameraPullRequested { rel_path: r.rel_path });
+                } else if let Ok(path) = self.jail_path(&r.rel_path) {
+                    if path.is_file() {
+                        let me = self.clone();
+                        let link2 = link.clone();
+                        let rel = if r.save_as.is_empty() {
+                            r.rel_path.clone()
+                        } else {
+                            r.save_as.clone()
+                        };
+                        tokio::spawn(async move {
+                            let _ = me.push_file(&link2, path, rel).await;
+                        });
+                    }
+                }
             }
             _ => {}
         }
@@ -948,12 +1401,23 @@ impl PhoneBridgeCore {
         let downloads_dir = self.downloads_dir.clone();
 
         let inner = self.rt.block_on(async move {
+            let device_id = identity.endpoint_id().to_string();
+            let sync_db_path = store
+                .path
+                .parent()
+                .map(|p| p.join("sync.db"))
+                .unwrap_or_else(|| PathBuf::from("sync.db"));
+            let sync_db = Arc::new(std::sync::Mutex::new(
+                phonebridge_sync::SyncDb::open(&sync_db_path, &device_id)?,
+            ));
             let node = Arc::new(IrohNode::bind(identity, name.clone(), DeviceKind::Android).await?);
             node.online().await;
             let inner = Arc::new(NodeInner {
                 node,
                 store,
                 downloads_dir,
+                sync_db,
+                camera_manifest: Arc::new(std::sync::Mutex::new(Vec::new())),
                 device_name: name,
                 peers: RwLock::new(HashMap::new()),
                 pending_pings: Mutex::new(HashMap::new()),
@@ -1124,6 +1588,26 @@ impl PhoneBridgeCore {
     }
 
     pub fn send_file(&self, endpoint_id: Option<String>, path: String) -> Result<String, FfiError> {
+        self.send_file_inner(endpoint_id, path, String::new())
+    }
+
+    /// Sends `path` with an exact relative destination under the peer's
+    /// transfer root (folder sync / camera backup pulls).
+    pub fn send_file_with_rel(
+        &self,
+        endpoint_id: Option<String>,
+        path: String,
+        rel_path: String,
+    ) -> Result<String, FfiError> {
+        self.send_file_inner(endpoint_id, path, rel_path)
+    }
+
+    fn send_file_inner(
+        &self,
+        endpoint_id: Option<String>,
+        path: String,
+        rel_path: String,
+    ) -> Result<String, FfiError> {
         let inner = self.require_inner()?;
         let target = resolve_peer(&inner.store, endpoint_id)?;
         let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
@@ -1134,9 +1618,14 @@ impl PhoneBridgeCore {
                 msg: "peer is revoked".into(),
             });
         }
-        if !dev.capabilities.file_transfer {
+        let cap_ok = if rel_path.is_empty() {
+            dev.capabilities.file_transfer
+        } else {
+            dev.capabilities.filesystem_mount
+        };
+        if !cap_ok {
             return Err(FfiError::Msg {
-                msg: "Enable File Transfer capability on this device first".into(),
+                msg: "required capability disabled on this device".into(),
             });
         }
 
@@ -1144,7 +1633,7 @@ impl PhoneBridgeCore {
         let file_path = PathBuf::from(path);
         let msg_id = inner.next_msg_id.fetch_add(1, Ordering::Relaxed);
         let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer(transfer_id.clone(), &file_path, msg_id)
+            build_file_offer_rel(transfer_id.clone(), &file_path, &rel_path, msg_id)
                 .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
 
         let tid_ret = transfer_id.clone();
@@ -1263,6 +1752,48 @@ impl PhoneBridgeCore {
         })?;
 
         Ok(tid_ret)
+    }
+
+    /// Stores the latest camera manifest reported by Kotlin (MediaStore scan)
+    /// and broadcasts it to peers with the filesystem_mount capability.
+    /// JSON format: [{"rel_path": "IMG_1.jpg", "size": 123, "mtime_ms": 456}]
+    pub fn report_camera_manifest_json(&self, json: String) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        let value: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+        let arr = value.as_array().cloned().unwrap_or_default();
+        let mut entries = Vec::new();
+        for item in arr {
+            let Some(rel_path) = item.get("rel_path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            entries.push(ProtoSyncEntry {
+                rel_path: rel_path.to_string(),
+                size: item.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+                mtime_ms: item.get("mtime_ms").and_then(|v| v.as_i64()).unwrap_or(0),
+                blake3: Vec::new(),
+                vector: std::collections::HashMap::new(),
+                tombstone: false,
+            });
+        }
+        *inner.camera_manifest.lock().expect("camera manifest lock") = entries.clone();
+        self.rt.block_on(inner.broadcast_if(
+            |c| c.filesystem_mount,
+            Body::FsManifest(FsManifest {
+                root: FsRoot::Camera as i32,
+                entries,
+            }),
+        ));
+        Ok(())
+    }
+
+    /// Notifies peers that the local sync folder changed (watcher callback).
+    pub fn notify_sync_changed(&self) -> Result<(), FfiError> {
+        let inner = self.require_inner()?;
+        self.rt.block_on(
+            inner.broadcast_if(|c| c.filesystem_mount, Body::SyncChanged(SyncChanged {})),
+        );
+        Ok(())
     }
 
     pub fn list_transfers(&self) -> Vec<TransferInfo> {

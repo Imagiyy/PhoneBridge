@@ -751,6 +751,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_notify_sync_changed(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_pair_with_qr(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_ping_peer(
@@ -760,6 +762,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_release_all_input(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_camera_manifest_json(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer(
     ): Int
@@ -772,6 +776,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_contacts(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file_inner(
+    ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file_with_rel(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_linux(
     ): Int
@@ -848,6 +856,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_list_transfers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_notify_sync_changed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_pair_with_qr(`ptr`: Long,`qrJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_ping_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -857,6 +867,8 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_release_all_input(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_battery(`ptr`: Long,`level`: Int,`charging`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_camera_manifest_json(`ptr`: Long,`json`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_revoke_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -869,6 +881,10 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_contacts(`ptr`: Long,`contacts`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file_inner(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`relPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file_with_rel(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`relPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_key_linux(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`keycode`: Int,`pressed`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1048,6 +1064,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_list_transfers() and 0xFFFF) != 51092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_notify_sync_changed() and 0xFFFF) != 54975) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_pair_with_qr() and 0xFFFF) != 21159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1061,6 +1080,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_battery() and 0xFFFF) != 21608) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_report_camera_manifest_json() and 0xFFFF) != 34980) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_revoke_peer() and 0xFFFF) != 32893) {
@@ -1079,6 +1101,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file() and 0xFFFF) != 25552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file_inner() and 0xFFFF) != 14444) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_file_with_rel() and 0xFFFF) != 61188) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_key_linux() and 0xFFFF) != 43910) {
@@ -1591,6 +1619,11 @@ public interface PhoneBridgeCoreInterface {
     
     fun `listTransfers`(): List<TransferInfo>
     
+    /**
+     * Notifies peers that the local sync folder changed (watcher callback).
+     */
+    fun `notifySyncChanged`()
+    
     fun `pairWithQr`(`qrJson`: kotlin.String): PeerInfo
     
     fun `pingPeer`(`endpointId`: kotlin.String?): PingResult
@@ -1600,6 +1633,13 @@ public interface PhoneBridgeCoreInterface {
     fun `releaseAllInput`(`endpointId`: kotlin.String?)
     
     fun `reportBattery`(`level`: kotlin.UInt, `charging`: kotlin.Boolean)
+    
+    /**
+     * Stores the latest camera manifest reported by Kotlin (MediaStore scan)
+     * and broadcasts it to peers with the filesystem_mount capability.
+     * JSON format: [{"rel_path": "IMG_1.jpg", "size": 123, "mtime_ms": 456}]
+     */
+    fun `reportCameraManifestJson`(`json`: kotlin.String)
     
     fun `revokePeer`(`endpointId`: kotlin.String)
     
@@ -1612,6 +1652,14 @@ public interface PhoneBridgeCoreInterface {
     fun `sendContacts`(`contacts`: List<ContactItem>)
     
     fun `sendFile`(`endpointId`: kotlin.String?, `path`: kotlin.String): kotlin.String
+    
+    fun `sendFileInner`(`endpointId`: kotlin.String?, `path`: kotlin.String, `relPath`: kotlin.String): kotlin.String
+    
+    /**
+     * Sends `path` with an exact relative destination under the peer's
+     * transfer root (folder sync / camera backup pulls).
+     */
+    fun `sendFileWithRel`(`endpointId`: kotlin.String?, `path`: kotlin.String, `relPath`: kotlin.String): kotlin.String
     
     fun `sendKeyLinux`(`endpointId`: kotlin.String?, `keycode`: kotlin.UInt, `pressed`: kotlin.Boolean)
     
@@ -1869,6 +1917,22 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
 
     
+    /**
+     * Notifies peers that the local sync folder changed (watcher callback).
+     */
+    @Throws(FfiException::class)override fun `notifySyncChanged`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_notify_sync_changed(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
     @Throws(FfiException::class)override fun `pairWithQr`(`qrJson`: kotlin.String): PeerInfo {
             return FfiConverterTypePeerInfo.lift(
     callWithHandle {
@@ -1939,6 +2003,25 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         
         FfiConverterUInt.lower(`level`),
         FfiConverterBoolean.lower(`charging`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Stores the latest camera manifest reported by Kotlin (MediaStore scan)
+     * and broadcasts it to peers with the filesystem_mount capability.
+     * JSON format: [{"rel_path": "IMG_1.jpg", "size": 123, "mtime_ms": 456}]
+     */
+    @Throws(FfiException::class)override fun `reportCameraManifestJson`(`json`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_camera_manifest_json(
+        it,
+        
+        FfiConverterString.lower(`json`),_status)
 }
     }
     
@@ -2027,6 +2110,44 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         
         FfiConverterOptionalString.lower(`endpointId`),
         FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(FfiException::class)override fun `sendFileInner`(`endpointId`: kotlin.String?, `path`: kotlin.String, `relPath`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file_inner(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`relPath`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends `path` with an exact relative destination under the peer's
+     * transfer root (folder sync / camera backup pulls).
+     */
+    @Throws(FfiException::class)override fun `sendFileWithRel`(`endpointId`: kotlin.String?, `path`: kotlin.String, `relPath`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_file_with_rel(
+        it,
+        
+        FfiConverterOptionalString.lower(`endpointId`),
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`relPath`),_status)
 }
     }
     )
@@ -2365,6 +2486,10 @@ data class CapabilityState (
     var `calls`: kotlin.Boolean
     , 
     var `sms`: kotlin.Boolean
+    , 
+    var `filesystemMount`: kotlin.Boolean
+    , 
+    var `adbTunnel`: kotlin.Boolean
     
 ){
     
@@ -2393,6 +2518,8 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2408,7 +2535,9 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.allocationSize(value.`remoteCommands`) +
             FfiConverterBoolean.allocationSize(value.`screenMirror`) +
             FfiConverterBoolean.allocationSize(value.`calls`) +
-            FfiConverterBoolean.allocationSize(value.`sms`)
+            FfiConverterBoolean.allocationSize(value.`sms`) +
+            FfiConverterBoolean.allocationSize(value.`filesystemMount`) +
+            FfiConverterBoolean.allocationSize(value.`adbTunnel`)
     )
 
     override fun write(value: CapabilityState, buf: ByteBuffer) {
@@ -2424,6 +2553,8 @@ public object FfiConverterTypeCapabilityState: FfiConverterRustBuffer<Capability
             FfiConverterBoolean.write(value.`screenMirror`, buf)
             FfiConverterBoolean.write(value.`calls`, buf)
             FfiConverterBoolean.write(value.`sms`, buf)
+            FfiConverterBoolean.write(value.`filesystemMount`, buf)
+            FfiConverterBoolean.write(value.`adbTunnel`, buf)
     }
 }
 
@@ -3065,6 +3196,18 @@ sealed class IncomingEvent {
         companion object
     }
     
+    data class CameraPullRequested(
+        val `relPath`: kotlin.String) : IncomingEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    object SyncChanged : IncomingEvent()
+    
+    
 
     
 
@@ -3136,6 +3279,10 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
+            17 -> IncomingEvent.CameraPullRequested(
+                FfiConverterString.read(buf),
+                )
+            18 -> IncomingEvent.SyncChanged
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -3262,6 +3409,19 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 + FfiConverterBoolean.allocationSize(value.`a2dpConnected`)
             )
         }
+        is IncomingEvent.CameraPullRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`relPath`)
+            )
+        }
+        is IncomingEvent.SyncChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: IncomingEvent, buf: ByteBuffer) {
@@ -3353,6 +3513,15 @@ public object FfiConverterTypeIncomingEvent : FfiConverterRustBuffer<IncomingEve
                 FfiConverterString.write(value.`callTarget`, buf)
                 FfiConverterBoolean.write(value.`bluetoothConnected`, buf)
                 FfiConverterBoolean.write(value.`a2dpConnected`, buf)
+                Unit
+            }
+            is IncomingEvent.CameraPullRequested -> {
+                buf.putInt(17)
+                FfiConverterString.write(value.`relPath`, buf)
+                Unit
+            }
+            is IncomingEvent.SyncChanged -> {
+                buf.putInt(18)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

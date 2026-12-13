@@ -193,6 +193,7 @@ fun PhoneBridgeApp(
     var callsSmsPermGranted by remember {
         mutableStateOf(SmsContactsHelper.hasAllPermissions(context))
     }
+    var mediaPermGranted by remember { mutableStateOf(hasMediaPermission(context)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -206,6 +207,7 @@ fun PhoneBridgeApp(
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
                 callsSmsPermGranted = SmsContactsHelper.hasAllPermissions(context)
+                mediaPermGranted = hasMediaPermission(context)
                 if (listenerOn) {
                     runCatching {
                         NotificationListenerService.requestRebind(
@@ -261,6 +263,18 @@ fun PhoneBridgeApp(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) showScanner = true else feedback = "Camera permission denied"
+    }
+
+    val mediaPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        mediaPermGranted = hasMediaPermission(context)
+        if (granted) {
+            PhoneBridgeService.scanCameraManifestNow(context)
+            feedback = "Camera backup access granted"
+        } else {
+            feedback = "Camera permission denied — camera backup unavailable"
+        }
     }
 
     val callsSmsPermLauncher = rememberLauncherForActivityResult(
@@ -447,6 +461,8 @@ fun PhoneBridgeApp(
                     notifListenerEnabled = notifEnabled,
                     notifPermGranted = notifPermGranted,
                     callsSmsPermGranted = callsSmsPermGranted,
+                    mediaPermGranted = mediaPermGranted,
+                    onGrantMedia = { mediaPermLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES) },
                     onScanQr = {
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         if (hasCam) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
@@ -943,6 +959,8 @@ private fun OverviewTab(
     notifListenerEnabled: Boolean,
     notifPermGranted: Boolean,
     callsSmsPermGranted: Boolean,
+    mediaPermGranted: Boolean,
+    onGrantMedia: () -> Unit,
     onScanQr: () -> Unit,
     onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
@@ -1129,6 +1147,14 @@ private fun OverviewTab(
                     enabled = !callsSmsPermGranted,
                     onAction = onGrantCallsSms,
                 )
+                HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                PermissionRow(
+                    title = "Camera backup access",
+                    subtitle = if (mediaPermGranted) "Granted · DCIM photos back up to PC" else "Needed to back up camera photos",
+                    actionLabel = if (mediaPermGranted) "Granted" else "Grant",
+                    enabled = !mediaPermGranted,
+                    onAction = onGrantMedia,
+                )
             }
         }
     }
@@ -1171,6 +1197,19 @@ private fun AudioRouteRow(
             }
         }
     }
+}
+
+private fun hasMediaPermission(context: Context): Boolean {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ==
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        return true
+    }
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        ) == PackageManager.PERMISSION_GRANTED
 }
 
 @Composable
@@ -2064,6 +2103,12 @@ private fun DevicesTab(
                             subtitle = "Standard SMS threads & send (RCS via notification reply)",
                             checked = peer.capabilities.sms,
                         ) { onToggleCap(peer.endpointId, "sms", it) }
+                        HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                        CapabilityRow(
+                            title = "Filesystem mount & sync",
+                            subtitle = "Mount phone folder on PC + two-way folder sync",
+                            checked = peer.capabilities.filesystemMount,
+                        ) { onToggleCap(peer.endpointId, "filesystem_mount", it) }
                         if (peer.capabilities.calls || peer.capabilities.sms) {
                             HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                             Row(

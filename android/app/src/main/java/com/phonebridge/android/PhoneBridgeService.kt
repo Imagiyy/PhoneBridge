@@ -1,5 +1,6 @@
 package com.phonebridge.android
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -21,6 +22,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.FileObserver
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -189,6 +191,55 @@ class PhoneBridgeService : Service() {
                 val res = runCatching { syncContacts(context) }
                 onDone(res)
             }
+        }
+
+        fun scanCameraManifestNow(context: Context) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { scanCameraManifest(context) }
+            }
+        }
+
+        private fun scanCameraManifest(context: Context) {
+            val core = coreInstance ?: return
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_IMAGES,
+            ) == PackageManager.PERMISSION_GRANTED ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                    ) == PackageManager.PERMISSION_GRANTED)
+            if (!granted) return
+            val proj = arrayOf(
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.DATE_MODIFIED,
+            )
+            val arr = org.json.JSONArray()
+            runCatching {
+                context.contentResolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
+                    arrayOf("DCIM/Camera%"),
+                    "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
+                )?.use { c ->
+                    var count = 0
+                    while (c.moveToNext() && count < 5000) {
+                        val name = c.getString(0) ?: continue
+                        arr.put(
+                            org.json.JSONObject().apply {
+                                put("rel_path", name)
+                                put("size", c.getLong(1))
+                                put("mtime_ms", c.getLong(2) * 1000L)
+                            },
+                        )
+                        count++
+                    }
+                }
+            }
+            runCatching { core.reportCameraManifestJson(arr.toString()) }
         }
 
         fun syncContacts(context: Context): Int {
@@ -563,6 +614,11 @@ class PhoneBridgeService : Service() {
                     )
                     core.start()
                     secret.fill(0)
+                    val watcher = SyncFolderWatcher(File(dlDir)) {
+                        runCatching { coreInstance?.notifySyncChanged() }
+                    }
+                    watcher.start()
+                    syncWatcher = watcher
                 }
                 val core = coreInstance!!
                 val snap = _uiState.value
@@ -626,6 +682,9 @@ class PhoneBridgeService : Service() {
                             if (st.peers.any { !it.revoked && it.connected && it.capabilities.sms }) {
                                 syncSmsThreads(applicationContext, 40)
                             }
+                            if (st.peers.any { !it.revoked && it.connected && it.capabilities.filesystemMount }) {
+                                scanCameraManifestNow(applicationContext)
+                            }
                         }
                         hadConnectedPeer = hasPeer
                         if (st.batteryLevel >= 0) {
@@ -636,6 +695,12 @@ class PhoneBridgeService : Service() {
                         val st = _uiState.value
                         if (st.shizukuGranted && st.peers.any { !it.revoked && it.connected && it.capabilities.clipboard }) {
                             syncClipboardNow(applicationContext)
+                        }
+                    }
+                    if (tick % 240 == 0) {
+                        val st = _uiState.value
+                        if (st.peers.any { !it.revoked && it.connected && it.capabilities.filesystemMount }) {
+                            scanCameraManifestNow(applicationContext)
                         }
                     }
                     tick++
@@ -662,6 +727,41 @@ class PhoneBridgeService : Service() {
             is InputAction.KeyText -> core.sendKeyText(null, action.text)
             is InputAction.ReleaseAll -> core.releaseAllInput(null)
         }
+    }
+
+    private var syncWatcher: SyncFolderWatcher? = null
+
+    private fun handleCameraPull(relPath: String) {
+        val core = coreInstance ?: return
+        val name = relPath.substringAfterLast('/')
+        val uri = queryCameraUri(name) ?: return
+        val dir = File(cacheDir, "camera-pull").apply { mkdirs() }
+        val temp = File(dir, name)
+        runCatching {
+            contentResolver.openInputStream(uri)?.use { inp ->
+                temp.outputStream().use { out -> inp.copyTo(out) }
+            } ?: return
+            core.sendFileWithRel(null, temp.absolutePath, "camera/$name")
+        }
+    }
+
+    private fun queryCameraUri(displayName: String): Uri? {
+        val proj = arrayOf(MediaStore.Images.Media._ID)
+        contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            proj,
+            "${MediaStore.Images.Media.DISPLAY_NAME}=?",
+            arrayOf(displayName),
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                return Uri.withAppendedPath(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    c.getLong(0).toString(),
+                )
+            }
+        }
+        return null
     }
 
     private fun handleIncomingEvents(events: List<IncomingEvent>) {
@@ -765,6 +865,13 @@ class PhoneBridgeService : Service() {
                         btA2dpConnected = ev.a2dpConnected,
                     )
                 }
+                is IncomingEvent.CameraPullRequested -> {
+                    val relPath = ev.relPath
+                    scope.launch(Dispatchers.IO) { handleCameraPull(relPath) }
+                }
+                is IncomingEvent.SyncChanged -> {
+                    // Daemon drives sync cycles; nothing to do on the phone.
+                }
             }
         }
     }
@@ -863,5 +970,49 @@ class PhoneBridgeService : Service() {
     private fun updateNotification(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
         nm?.notify(NOTIF_ID, buildNotification(text))
+    }
+}
+
+/** Recursively watches the sync folder (skipping sync-internal dirs) and
+ *  debounces change bursts into a single callback. */
+private class SyncFolderWatcher(
+    private val root: File,
+    private val onChange: () -> Unit,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchers = mutableListOf<FileObserver>()
+    private val pending = Runnable { onChange() }
+
+    fun start() {
+        root.mkdirs()
+        addWatch(root)
+    }
+
+    private fun schedule() {
+        handler.removeCallbacks(pending)
+        handler.postDelayed(pending, 800)
+    }
+
+    private fun addWatch(dir: File) {
+        if (!dir.isDirectory) return
+        val name = dir.name
+        if (name == ".partial" || name == ".phonebridge-trash" || name == ".phonebridge") return
+        val observer = object : FileObserver(
+            dir,
+            CREATE or MODIFY or DELETE or MOVED_FROM or MOVED_TO or CLOSE_WRITE,
+        ) {
+            override fun onEvent(event: Int, path: String?) {
+                schedule()
+                if (path != null && event and CREATE != 0) {
+                    val child = File(dir, path)
+                    if (child.isDirectory) addWatch(child)
+                }
+            }
+        }
+        observer.startWatching()
+        watchers.add(observer)
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) addWatch(child)
+        }
     }
 }
