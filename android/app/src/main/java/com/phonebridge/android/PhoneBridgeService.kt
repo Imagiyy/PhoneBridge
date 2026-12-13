@@ -541,6 +541,7 @@ class PhoneBridgeService : Service() {
                     statusMessage = "Online",
                 )
                 updateNotification("PhoneBridge active")
+                PhoneBridgeNotificationListener.rebind(applicationContext)
                 PhoneBridgeNotificationListener.syncNow()
 
                 launch {
@@ -577,6 +578,7 @@ class PhoneBridgeService : Service() {
                         val st = _uiState.value
                         val hasPeer = st.peers.any { !it.revoked && it.connected }
                         if (hasPeer && !hadConnectedPeer) {
+                            PhoneBridgeNotificationListener.rebind(applicationContext)
                             PhoneBridgeNotificationListener.syncNow()
                             if (st.peers.any { !it.revoked && it.connected && it.capabilities.screenMirror }) {
                                 syncAndroidApps(applicationContext)

@@ -1,6 +1,7 @@
 package com.phonebridge.android
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -30,12 +31,28 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
         private val replyActions = ConcurrentHashMap<String, ReplyAction>()
 
         fun isEnabled(context: Context): Boolean {
+            val cn = ComponentName(context, PhoneBridgeNotificationListener::class.java)
+            // Official API first: reading the secure setting directly returns
+            // empty for third-party apps on some OEM builds (e.g. MIUI), which
+            // made the app believe the listener was revoked and skip rebinds.
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm != null && runCatching { nm.isNotificationListenerAccessGranted(cn) }.getOrDefault(false)) {
+                return true
+            }
             val flat = Settings.Secure.getString(
                 context.contentResolver,
                 "enabled_notification_listeners",
             ) ?: return false
-            val self = ComponentName(context, PhoneBridgeNotificationListener::class.java).flattenToString()
+            val self = cn.flattenToString()
             return flat.split(':').any { it.equals(self, ignoreCase = true) }
+        }
+
+        fun rebind(context: Context) {
+            runCatching {
+                NotificationListenerService.requestRebind(
+                    ComponentName(context, PhoneBridgeNotificationListener::class.java),
+                )
+            }
         }
 
         fun sendReply(notifId: String, replyText: String) {

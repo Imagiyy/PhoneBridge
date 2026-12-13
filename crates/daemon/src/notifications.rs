@@ -114,30 +114,8 @@ impl NotificationBridge {
         hints.insert("desktop-entry", Variant::from("phonebridge"));
         hints.insert("category", Variant::from("im.received"));
 
-        let proxy = self.proxy().await?;
-        let desktop_id: u32 = proxy
-            .call(
-                "Notify",
-                &(
-                    "PhoneBridge",
-                    replace_id,
-                    "phone",
-                    summary.as_str(),
-                    post.text.as_str(),
-                    actions,
-                    hints,
-                    -1i32,
-                ),
-            )
-            .await?;
-
-        {
-            let mut maps = self.maps.lock().await;
-            maps.by_remote.insert(key, desktop_id);
-            maps.by_desktop
-                .insert(desktop_id, (endpoint_id.to_string(), post.notif_id.clone()));
-        }
-
+        // Record for the GUI first: a failed desktop popup (e.g. notification
+        // daemon unavailable) must not silently drop the notification.
         let item = NotificationSummary {
             endpoint_id: endpoint_id.to_string(),
             notif_id: post.notif_id.clone(),
@@ -148,11 +126,45 @@ impl NotificationBridge {
             can_reply: post.can_reply,
             is_ongoing: post.is_ongoing,
         };
-        let mut recent = self.recent.write().await;
-        recent.retain(|n| !(n.endpoint_id == endpoint_id && n.notif_id == post.notif_id));
-        recent.insert(0, item);
-        if recent.len() > 50 {
-            recent.truncate(50);
+        {
+            let mut recent = self.recent.write().await;
+            recent.retain(|n| !(n.endpoint_id == endpoint_id && n.notif_id == post.notif_id));
+            recent.insert(0, item);
+            if recent.len() > 50 {
+                recent.truncate(50);
+            }
+        }
+
+        match self.proxy().await {
+            Ok(proxy) => match proxy
+                .call(
+                    "Notify",
+                    &(
+                        "PhoneBridge",
+                        replace_id,
+                        "phone",
+                        summary.as_str(),
+                        post.text.as_str(),
+                        actions,
+                        hints,
+                        -1i32,
+                    ),
+                )
+                .await
+            {
+                Ok(desktop_id) => {
+                    let mut maps = self.maps.lock().await;
+                    maps.by_remote.insert(key, desktop_id);
+                    maps.by_desktop
+                        .insert(desktop_id, (endpoint_id.to_string(), post.notif_id.clone()));
+                }
+                Err(err) => {
+                    warn!("desktop notification popup failed (stored for GUI): {err}");
+                }
+            },
+            Err(err) => {
+                warn!("desktop notification proxy unavailable (stored for GUI): {err}");
+            }
         }
         Ok(())
     }
