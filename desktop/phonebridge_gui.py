@@ -750,6 +750,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         # Main stack
         self.stack = Gtk.Stack()
+        self.stack.set_hhomogeneous(False)
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -979,6 +980,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
         self.ov_bt_audio_lbl = Gtk.Label(label="Bluetooth: checking...", xalign=1)
         self.ov_bt_audio_lbl.add_css_class("pb-muted")
+        self.ov_bt_audio_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         audio_top.append(self.ov_bt_audio_lbl)
         audio_card.append(audio_top)
 
@@ -1486,33 +1488,31 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         left_col.append(dev_card)
 
         # Mount & sync card
-        mount_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        mount_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         mount_card.add_css_class("pb-card")
         mount_card.add_css_class("pb-pad-recv")
-        mount_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        mount_left.set_hexpand(True)
         m_hdr = Gtk.Label(label="PHONE FOLDER MOUNT & SYNC", xalign=0)
         m_hdr.add_css_class("pb-micro-label")
         self.sync_status_lbl = Gtk.Label(label="Not mounted", xalign=0)
         self.sync_status_lbl.add_css_class("pb-muted")
-        mount_left.append(m_hdr)
-        mount_left.append(self.sync_status_lbl)
-        mount_card.append(mount_left)
+        self.sync_status_lbl.set_wrap(True)
+        mount_card.append(m_hdr)
+        mount_card.append(self.sync_status_lbl)
+
+        mount_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         mount_btn = Gtk.Button(label="Mount")
         mount_btn.add_css_class("pb-btn-accent")
-        mount_btn.set_valign(Gtk.Align.CENTER)
         mount_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "mount_phone"}, lambda r: self._show_toast(r.get("message", "Mount failed")) or self.refresh_all()))
         unmount_btn = Gtk.Button(label="Unmount")
         unmount_btn.add_css_class("pb-btn")
-        unmount_btn.set_valign(Gtk.Align.CENTER)
         unmount_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "unmount_phone"}, lambda r: self._show_toast(r.get("message", "Unmount failed")) or self.refresh_all()))
         syncnow_btn = Gtk.Button(label="Sync now")
         syncnow_btn.add_css_class("pb-btn")
-        syncnow_btn.set_valign(Gtk.Align.CENTER)
         syncnow_btn.connect("clicked", lambda _b: self._run_ipc({"cmd": "sync_now"}, lambda r: self._show_toast(r.get("message", "Sync triggered")) or self.refresh_all()))
-        mount_card.append(mount_btn)
-        mount_card.append(unmount_btn)
-        mount_card.append(syncnow_btn)
+        mount_btns.append(mount_btn)
+        mount_btns.append(unmount_btn)
+        mount_btns.append(syncnow_btn)
+        mount_card.append(mount_btns)
         left_col.append(mount_card)
 
         # Capabilities card
@@ -1788,6 +1788,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             lbl = Gtk.Label(label=item.get("summary", ""), xalign=0)
             lbl.add_css_class("pb-title-sm")
             lbl.set_hexpand(True)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
             age = Gtk.Label(label=format_age(item.get("timestamp_ms")))
             age.add_css_class("pb-muted")
             row.append(lbl)
