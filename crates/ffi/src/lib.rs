@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
+    os::fd::FromRawFd,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -14,8 +15,8 @@ use std::{
 use async_trait::async_trait;
 use iroh::EndpointId;
 use phonebridge_core::{
-    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, PROTOCOL_VERSION,
-    PairedDevice, PeerTrustStore, QrPayload,
+    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohNode, Link, LinkKind, NoiseLink,
+    PROTOCOL_VERSION, PairedDevice, PeerTrustStore, QrPayload,
     clipboard::ClipboardGuard,
     commands::is_valid_command_id,
     iroh_link::AcceptedConnection,
@@ -333,10 +334,20 @@ impl PeerTrustStore for FilePeerStore {
             .get(&id)
             .is_some_and(|d| !d.revoked)
     }
+
+    async fn get_trusted_device(&self, peer: &EndpointId) -> Option<PairedDevice> {
+        let id = peer.to_string();
+        self.devices
+            .read()
+            .expect("peers lock")
+            .get(&id)
+            .filter(|d| !d.revoked)
+            .cloned()
+    }
 }
 
 struct LivePeer {
-    link: Arc<IrohLink>,
+    link: Arc<dyn Link>,
     generation: u64,
 }
 
@@ -542,7 +553,7 @@ impl NodeInner {
         }
     }
 
-    async fn fs_reply(&self, link: &Arc<IrohLink>, reply_to: u64, body: Body) {
+    async fn fs_reply(&self, link: &Arc<dyn Link>, reply_to: u64, body: Body) {
         let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
         let env = Envelope {
             version: PROTOCOL_VERSION,
@@ -557,7 +568,7 @@ impl NodeInner {
     /// Returns the transfer id immediately; progress is tracked in `transfers`.
     async fn push_file(
         self: &Arc<Self>,
-        link: &Arc<IrohLink>,
+        link: &Arc<dyn Link>,
         file_path: PathBuf,
         rel_path: String,
     ) -> Result<String, String> {
@@ -687,24 +698,34 @@ impl NodeInner {
 
     async fn reconnect_loop(self: Arc<Self>) {
         let mut backoff = 2u64;
+        let mut tick = 0u64;
         loop {
             tokio::time::sleep(Duration::from_secs(backoff)).await;
+            tick = tick.wrapping_add(1);
             let devs = self.store.list();
             let mut any_disconnected = false;
             for dev in devs.into_iter().filter(|d| !d.revoked) {
                 let Ok(peer_id) = dev.parsed_endpoint_id() else {
                     continue;
                 };
-                let alive = self
+                let current_kind = self
                     .peers
                     .read()
                     .await
                     .get(&peer_id)
-                    .is_some_and(|p| p.link.is_alive());
-                if alive {
-                    continue;
+                    .filter(|p| p.link.is_alive())
+                    .map(|p| p.link.kind());
+                match current_kind {
+                    Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => continue,
+                    Some(LinkKind::BluetoothRfcomm) => {
+                        if tick % 4 != 0 {
+                            continue;
+                        }
+                    }
+                    _ => {
+                        any_disconnected = true;
+                    }
                 }
-                any_disconnected = true;
                 if let Ok(Ok(link)) =
                     tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
                         .await
@@ -721,7 +742,7 @@ impl NodeInner {
         }
     }
 
-    async fn install_link(self: &Arc<Self>, link: Arc<IrohLink>) {
+    async fn install_link(self: &Arc<Self>, link: Arc<dyn Link>) {
         let peer_id = link.remote_id();
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
         let old = {
@@ -743,7 +764,7 @@ impl NodeInner {
         });
     }
 
-    async fn reader_loop(self: Arc<Self>, peer_id: EndpointId, generation: u64, link: Arc<IrohLink>) {
+    async fn reader_loop(self: Arc<Self>, peer_id: EndpointId, generation: u64, link: Arc<dyn Link>) {
         loop {
             match link.recv_envelope().await {
                 Ok(env) => self.dispatch(&link, env).await,
@@ -756,7 +777,7 @@ impl NodeInner {
         }
     }
 
-    async fn dispatch(self: &Arc<Self>, link: &Arc<IrohLink>, env: Envelope) {
+    async fn dispatch(self: &Arc<Self>, link: &Arc<dyn Link>, env: Envelope) {
         let peer_id = link.remote_id();
         let Some(dev) = self.store.get(&peer_id.to_string()) else {
             link.close("unknown peer").await;
@@ -1109,7 +1130,7 @@ impl NodeInner {
 
     async fn handle_file_chunk(
         &self,
-        link: &Arc<IrohLink>,
+        link: &Arc<dyn Link>,
         peer_id: EndpointId,
         transfer_id: String,
         offset: u64,
@@ -1188,7 +1209,7 @@ impl NodeInner {
         }
     }
 
-    async fn get_or_connect(self: &Arc<Self>, peer_id: EndpointId) -> Result<Arc<IrohLink>, FfiError> {
+    async fn get_or_connect(self: &Arc<Self>, peer_id: EndpointId) -> Result<Arc<dyn Link>, FfiError> {
         if let Some(existing) = self
             .peers
             .read()
@@ -1199,7 +1220,7 @@ impl NodeInner {
         {
             return Ok(existing);
         }
-        let fresh = tokio::time::timeout(
+        let fresh: Arc<dyn Link> = tokio::time::timeout(
             Duration::from_secs(8),
             self.node.connect_trusted(peer_id),
         )
@@ -1213,7 +1234,7 @@ impl NodeInner {
     }
 
     async fn broadcast_if(&self, pred: impl Fn(&Capabilities) -> bool, body: Body) {
-        let links: Vec<Arc<IrohLink>> = self
+        let links: Vec<Arc<dyn Link>> = self
             .peers
             .read()
             .await
@@ -1271,6 +1292,7 @@ impl NodeInner {
                 .await
                 {
                     Ok(Ok(fresh)) => {
+                        let fresh: Arc<dyn Link> = fresh;
                         self.install_link(fresh.clone()).await;
                         fresh
                     }
@@ -1452,6 +1474,53 @@ impl PhoneBridgeCore {
             connected: link.is_alive(),
             link_kind: format!("{:?}", link.kind()),
             capabilities: CapabilityState::from(&device.capabilities),
+        })
+    }
+
+    /// Attaches an already-connected Bluetooth RFCOMM socketpair fd (owned by Rust on call),
+    /// runs the `Noise_IK` handshake as initiator against `peer_endpoint_id`, and installs the Link.
+    pub fn attach_rfcomm_fd(&self, peer_endpoint_id: String, raw_fd: i32) -> Result<(), FfiError> {
+        // Take ownership immediately so raw_fd is always closed even if validation fails.
+        let std_stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(raw_fd) };
+        std_stream
+            .set_nonblocking(true)
+            .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+
+        let inner = self.require_inner()?;
+        let peer_id: EndpointId = peer_endpoint_id
+            .parse()
+            .map_err(|e: iroh::KeyParsingError| FfiError::Msg { msg: e.to_string() })?;
+        let dev = inner.store.get(&peer_endpoint_id).ok_or_else(|| FfiError::Msg {
+            msg: "peer not paired".into(),
+        })?;
+        if dev.revoked {
+            return Err(FfiError::Msg {
+                msg: "peer is revoked".into(),
+            });
+        }
+
+        let identity = self.identity.clone();
+        self.rt.block_on(async move {
+            let stream = tokio::net::UnixStream::from_std(std_stream)
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+            let link = tokio::time::timeout(
+                Duration::from_secs(10),
+                NoiseLink::connect_initiator(
+                    stream,
+                    &identity,
+                    LinkKind::BluetoothRfcomm,
+                    peer_id,
+                    dev.x25519_pub,
+                ),
+            )
+            .await
+            .map_err(|_| FfiError::Msg {
+                msg: "Bluetooth RFCOMM Noise_IK handshake timed out".into(),
+            })?
+            .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+
+            inner.install_link(Arc::new(link)).await;
+            Ok(())
         })
     }
 

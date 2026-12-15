@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_phonebridge_ffi_checksum_func_generate_identity_blob(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_attach_rfcomm_fd(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_desktop_media(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_dismiss_notification(
@@ -838,6 +840,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_constructor_phonebridgecore_new(`secretBlob`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`stateDir`: RustBuffer.ByValue,`downloadsDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_attach_rfcomm_fd(`ptr`: Long,`peerEndpointId`: RustBuffer.ByValue,`rawFd`: Int,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_desktop_media(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_dismiss_notification(`ptr`: Long,`notifId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1034,6 +1038,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_func_generate_identity_blob() and 0xFFFF) != 60209) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_attach_rfcomm_fd() and 0xFFFF) != 26416) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_desktop_media() and 0xFFFF) != 1036) {
@@ -1333,6 +1340,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1596,6 +1626,12 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 public interface PhoneBridgeCoreInterface {
     
+    /**
+     * Attaches an already-connected Bluetooth RFCOMM socketpair fd (owned by Rust on call),
+     * runs the `Noise_IK` handshake as initiator against `peer_endpoint_id`, and installs the Link.
+     */
+    fun `attachRfcommFd`(`peerEndpointId`: kotlin.String, `rawFd`: kotlin.Int)
+    
     fun `desktopMedia`(): DesktopMediaInfo?
     
     fun `dismissNotification`(`notifId`: kotlin.String)
@@ -1802,6 +1838,25 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
             }
         }
     }
+
+    
+    /**
+     * Attaches an already-connected Bluetooth RFCOMM socketpair fd (owned by Rust on call),
+     * runs the `Noise_IK` handshake as initiator against `peer_endpoint_id`, and installs the Link.
+     */
+    @Throws(FfiException::class)override fun `attachRfcommFd`(`peerEndpointId`: kotlin.String, `rawFd`: kotlin.Int)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_attach_rfcomm_fd(
+        it,
+        
+        FfiConverterString.lower(`peerEndpointId`),
+        FfiConverterInt.lower(`rawFd`),_status)
+}
+    }
+    
+    
 
     override fun `desktopMedia`(): DesktopMediaInfo? {
             return FfiConverterOptionalTypeDesktopMediaInfo.lift(

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, Result};
 use iroh::EndpointId;
 use phonebridge_core::{
-    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohLink, IrohNode, Link, LinkKind,
+    Capabilities, DeviceIdentity, DeviceKind, Envelope, IrohNode, Link, LinkKind, NoiseLink,
     PROTOCOL_VERSION, PairingSession,
     clipboard::ClipboardGuard,
     ipc::{
@@ -55,12 +55,13 @@ use crate::{
     input_wayland::{VirtualInputHandle, spawn_virtual_input},
     mpris,
     notifications::{DesktopNotifEvent, NotificationBridge},
+    rfcomm::{RfcommStream, spawn_rfcomm_server},
     store::DeviceStore,
     telephony::{TelephonyEvent, TelephonyManager, resolve_contact_name},
 };
 
 struct LivePeer {
-    link: Arc<IrohLink>,
+    link: Arc<dyn Link>,
     generation: u64,
 }
 
@@ -105,6 +106,7 @@ pub struct DaemonState {
     camera_manifest_latest: RwLock<Vec<ProtoSyncEntry>>,
     phone_mount: Mutex<Option<crate::fuse_mount::MountHandle>>,
     mount_suppressed: std::sync::atomic::AtomicBool,
+    rfcomm_registered: Arc<AtomicBool>,
     last_input_denied: Mutex<Option<Instant>>,
     next_msg_id: AtomicU64,
     next_link_gen: AtomicU64,
@@ -209,6 +211,7 @@ impl DaemonState {
             camera_manifest_latest: RwLock::new(Vec::new()),
             phone_mount: Mutex::new(None),
             mount_suppressed: std::sync::atomic::AtomicBool::new(false),
+            rfcomm_registered: Arc::new(AtomicBool::new(false)),
             last_input_denied: Mutex::new(None),
             next_msg_id: AtomicU64::new(1),
             next_link_gen: AtomicU64::new(1),
@@ -257,6 +260,7 @@ impl DaemonState {
                 }
             }
         }
+        let rfcomm_on = self.rfcomm_registered.load(Ordering::Relaxed);
         DoctorCheck {
             name: "daemon_iroh_peers".into(),
             ok: connected > 0,
@@ -268,15 +272,16 @@ impl DaemonState {
                 "fail".into()
             },
             detail: format!(
-                "endpoint={}, paired={}, connected={}",
+                "endpoint={}, paired={}, connected={}, rfcomm_profile={}",
                 ep,
                 active.len(),
-                connected
+                connected,
+                if rfcomm_on { "ready" } else { "off" }
             ),
             hint: if active.is_empty() {
                 Some("Pair your phone with `phonectl pair` or PhoneBridge Desktop.".into())
             } else if connected == 0 {
-                Some("Open PhoneBridge on your phone and confirm Wi-Fi/internet is enabled.".into())
+                Some("Open PhoneBridge on your phone (uses Wi-Fi/internet via iroh, or Bluetooth RFCOMM offline).".into())
             } else {
                 None
             },
@@ -498,6 +503,10 @@ impl DaemonState {
 
         let accept_state = self.clone();
         tokio::spawn(async move { accept_state.accept_loop().await });
+
+        let rfcomm_rx = spawn_rfcomm_server(self.rfcomm_registered.clone());
+        let rfcomm_state = self.clone();
+        tokio::spawn(async move { rfcomm_state.rfcomm_accept_loop(rfcomm_rx).await });
 
         let reconnect_state = self.clone();
         tokio::spawn(async move { reconnect_state.reconnect_loop().await });
@@ -786,7 +795,7 @@ impl DaemonState {
             }
             last_sig = Some(sig);
 
-            let peers: Vec<Arc<IrohLink>> = self
+            let peers: Vec<Arc<dyn Link>> = self
                 .peers
                 .read()
                 .await
@@ -844,10 +853,49 @@ impl DaemonState {
         }
     }
 
+    async fn rfcomm_accept_loop(
+        self: Arc<Self>,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<RfcommStream>,
+    ) {
+        while let Some(stream) = rx.recv().await {
+            let state = self.clone();
+            tokio::spawn(async move {
+                match tokio::time::timeout(
+                    Duration::from_secs(10),
+                    NoiseLink::accept_responder(
+                        stream,
+                        &state.identity,
+                        LinkKind::BluetoothRfcomm,
+                        &*state.store,
+                    ),
+                )
+                .await
+                {
+                    Ok(Ok(link)) => {
+                        let link: Arc<dyn Link> = Arc::new(link);
+                        info!(
+                            peer = %link.remote_id().fmt_short(),
+                            "accepted trusted peer over Bluetooth RFCOMM (Noise_IK)"
+                        );
+                        state.install_link(link).await;
+                    }
+                    Ok(Err(err)) => {
+                        warn!("rejected/failed Bluetooth RFCOMM Noise_IK handshake: {err}");
+                    }
+                    Err(_) => {
+                        warn!("timed out Bluetooth RFCOMM Noise_IK handshake");
+                    }
+                }
+            });
+        }
+    }
+
     async fn reconnect_loop(self: Arc<Self>) {
         let mut backoff_secs = 2u64;
+        let mut tick = 0u64;
         loop {
             tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+            tick = tick.wrapping_add(1);
             let devices = match self.store.list() {
                 Ok(list) => list,
                 Err(_) => continue,
@@ -858,15 +906,30 @@ impl DaemonState {
                 let Ok(peer_id) = dev.parsed_endpoint_id() else {
                     continue;
                 };
-                if self.has_live_link(&peer_id).await {
-                    continue;
+                let current_kind = {
+                    let guard = self.peers.read().await;
+                    guard
+                        .get(&peer_id)
+                        .filter(|p| p.link.is_alive())
+                        .map(|p| p.link.kind())
+                };
+                match current_kind {
+                    Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => continue,
+                    Some(LinkKind::BluetoothRfcomm) => {
+                        // On offline RFCOMM fallback: periodically try upgrading back to Iroh.
+                        if tick % 4 != 0 {
+                            continue;
+                        }
+                    }
+                    _ => {
+                        any_disconnected = true;
+                    }
                 }
-                any_disconnected = true;
                 if let Ok(Ok(link)) =
                     tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
                         .await
                 {
-                    info!(peer = %peer_id.fmt_short(), "reconnected to paired peer");
+                    info!(peer = %peer_id.fmt_short(), "connected to paired peer over iroh");
                     self.install_link(link).await;
                     backoff_secs = 2;
                 }
@@ -884,7 +947,7 @@ impl DaemonState {
         guard.get(peer_id).is_some_and(|p| p.link.is_alive())
     }
 
-    async fn install_link(self: &Arc<Self>, link: Arc<IrohLink>) {
+    async fn install_link(self: &Arc<Self>, link: Arc<dyn Link>) {
         let peer_id = link.remote_id();
         let generation = self.next_link_gen.fetch_add(1, Ordering::Relaxed);
         let old = {
@@ -1016,7 +1079,7 @@ impl DaemonState {
         self: Arc<Self>,
         peer_id: EndpointId,
         generation: u64,
-        link: Arc<IrohLink>,
+        link: Arc<dyn Link>,
     ) {
         loop {
             match link.recv_envelope().await {
@@ -1049,7 +1112,7 @@ impl DaemonState {
         Ok(())
     }
 
-    async fn notify_input_disabled(&self, link: &Arc<IrohLink>) {
+    async fn notify_input_disabled(&self, link: &Arc<dyn Link>) {
         let now = Instant::now();
         {
             let mut last = self.last_input_denied.lock().await;
@@ -1075,7 +1138,7 @@ impl DaemonState {
         let _ = link.send_envelope(&env).await;
     }
 
-    async fn dispatch_envelope(self: &Arc<Self>, link: &Arc<IrohLink>, env: Envelope) {
+    async fn dispatch_envelope(self: &Arc<Self>, link: &Arc<dyn Link>, env: Envelope) {
         let peer_id = link.remote_id();
         let peer_str = peer_id.to_string();
         let dev = self.store.get(&peer_str).ok().flatten();
@@ -1513,7 +1576,7 @@ impl DaemonState {
 
     async fn handle_file_chunk(
         &self,
-        link: &Arc<IrohLink>,
+        link: &Arc<dyn Link>,
         peer_id: EndpointId,
         transfer_id: String,
         offset: u64,
@@ -1603,15 +1666,16 @@ impl DaemonState {
         &self,
         state: &Arc<Self>,
         peer_id: EndpointId,
-    ) -> Result<Arc<IrohLink>> {
+    ) -> Result<Arc<dyn Link>> {
         if let Some(existing) = self.peers.read().await.get(&peer_id).map(|p| p.link.clone()) {
             if existing.is_alive() {
                 return Ok(existing);
             }
         }
-        let link = tokio::time::timeout(Duration::from_secs(8), self.node.connect_trusted(peer_id))
-            .await
-            .context("timed out connecting to peer")??;
+        let link: Arc<dyn Link> =
+            tokio::time::timeout(Duration::from_secs(8), self.node.connect_trusted(peer_id))
+                .await
+                .context("timed out connecting to peer")??;
         state.install_link(link.clone()).await;
         Ok(link)
     }
@@ -1640,6 +1704,7 @@ impl DaemonState {
                 .await
                 {
                     Ok(Ok(fresh)) => {
+                        let fresh: Arc<dyn Link> = fresh;
                         state.install_link(fresh.clone()).await;
                         Ok(fresh)
                     }

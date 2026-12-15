@@ -627,6 +627,12 @@ class PhoneBridgeService : Service() {
                             core.reportBattery(st.batteryLevel.toUInt(), st.batteryCharging)
                         }
                     }
+                    if (tick % 16 == 6) {
+                        val st = _uiState.value
+                        if (st.peers.any { !it.revoked && !it.connected }) {
+                            RfcommTransport.tryConnectOfflinePeers(applicationContext, core, st.peers)
+                        }
+                    }
                     if (tick % 240 == 0) {
                         val st = _uiState.value
                         if (st.peers.any { !it.revoked && it.connected && it.capabilities.filesystemMount }) {

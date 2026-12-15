@@ -175,6 +175,11 @@ impl PeerTrustStore for DeviceStore {
             _ => false,
         }
     }
+
+    async fn get_trusted_device(&self, peer: &EndpointId) -> Option<PairedDevice> {
+        let id = peer.to_string();
+        self.get(&id).ok().flatten().filter(|d| !d.revoked)
+    }
 }
 
 fn kind_to_str(kind: StoredDeviceKind) -> &'static str {

@@ -564,6 +564,8 @@ def format_route(link_kind: str | None, connected: bool) -> tuple[str, str]:
         return ("Direct", "Peer-to-peer, encrypted")
     if link_kind == "IrohRelay":
         return ("Relay", "Encrypted via relay")
+    if link_kind == "BluetoothRfcomm":
+        return ("Bluetooth RFCOMM", "Offline Noise_IK link")
     return (link_kind or "Encrypted", "Peer-to-peer, encrypted")
 
 
@@ -1721,7 +1723,12 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
     def _update_status_pills(self, dev: dict[str, Any] | None) -> None:
         if dev and dev.get("connected"):
             rtt = dev.get("last_rtt_ms")
-            route_word = "Iroh direct" if dev.get("link_kind") == "IrohDirect" else "Iroh relay"
+            lk = dev.get("link_kind") or ""
+            route_word = {
+                "IrohDirect": "Iroh direct",
+                "IrohRelay": "Iroh relay",
+                "BluetoothRfcomm": "Bluetooth RFCOMM",
+            }.get(lk, lk or "Connected")
             rtt_part = f" · {rtt} ms" if rtt is not None else ""
             long_txt = f"● Connected · {route_word}{rtt_part}"
             short_txt = f"● Connected{rtt_part}"

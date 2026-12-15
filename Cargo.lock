@@ -2810,11 +2810,13 @@ dependencies = [
 name = "phonebridge-core"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
  "async-trait",
  "blake3",
  "bytes",
  "hex",
+ "hkdf",
  "iroh",
  "prost",
  "prost-build",
@@ -2822,6 +2824,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
  "tempfile",
  "thiserror 2.0.21",

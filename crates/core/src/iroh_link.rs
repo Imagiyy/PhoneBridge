@@ -97,6 +97,10 @@ impl Link for IrohLink {
         self.alive.load(Ordering::Relaxed) && self.conn.close_reason().is_none()
     }
 
+    fn rtt_ms(&self) -> Option<u64> {
+        IrohLink::rtt_ms(self)
+    }
+
     async fn close(&self, reason: &str) {
         self.alive.store(false, Ordering::Relaxed);
         self.conn.close(0u32.into(), reason.as_bytes());

@@ -10,6 +10,7 @@ mod input_wayland;
 mod keystore;
 mod mpris;
 mod notifications;
+mod rfcomm;
 mod store;
 mod sync_service;
 mod telephony;

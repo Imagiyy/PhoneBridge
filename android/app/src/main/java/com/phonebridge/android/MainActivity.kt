@@ -194,6 +194,9 @@ fun PhoneBridgeApp(
         mutableStateOf(SmsContactsHelper.hasAllPermissions(context))
     }
     var mediaPermGranted by remember { mutableStateOf(hasMediaPermission(context)) }
+    var btPermGranted by remember {
+        mutableStateOf(RfcommTransport.hasConnectPermission(context))
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -208,6 +211,7 @@ fun PhoneBridgeApp(
                     PackageManager.PERMISSION_GRANTED
                 callsSmsPermGranted = SmsContactsHelper.hasAllPermissions(context)
                 mediaPermGranted = hasMediaPermission(context)
+                btPermGranted = RfcommTransport.hasConnectPermission(context)
                 if (listenerOn) {
                     runCatching {
                         NotificationListenerService.requestRebind(
@@ -289,6 +293,13 @@ fun PhoneBridgeApp(
             val count = results.values.count { it }
             "Granted $count of ${results.size} Contacts/SMS permissions"
         }
+    }
+
+    val btPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        btPermGranted = RfcommTransport.hasConnectPermission(context)
+        feedback = if (granted) "Bluetooth offline link enabled" else "Bluetooth permission denied"
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -462,7 +473,13 @@ fun PhoneBridgeApp(
                     notifPermGranted = notifPermGranted,
                     callsSmsPermGranted = callsSmsPermGranted,
                     mediaPermGranted = mediaPermGranted,
+                    btPermGranted = btPermGranted,
                     onGrantMedia = { mediaPermLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES) },
+                    onGrantBt = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                    },
                     onScanQr = {
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         if (hasCam) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
@@ -943,7 +960,9 @@ private fun OverviewTab(
     notifPermGranted: Boolean,
     callsSmsPermGranted: Boolean,
     mediaPermGranted: Boolean,
+    btPermGranted: Boolean,
     onGrantMedia: () -> Unit,
+    onGrantBt: () -> Unit,
     onScanQr: () -> Unit,
     onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
@@ -974,7 +993,14 @@ private fun OverviewTab(
                         Text(
                             text = when {
                                 activePeer == null -> "Scan the QR code in PhoneBridge Desktop"
-                                activePeer.connected -> "Connected via ${activePeer.linkKind}"
+                                activePeer.connected -> {
+                                    val label = if (activePeer.linkKind == "BluetoothRfcomm") {
+                                        "Bluetooth RFCOMM"
+                                    } else {
+                                        activePeer.linkKind
+                                    }
+                                    "Connected via $label"
+                                }
                                 else -> "Offline · waiting for peer"
                             },
                             fontSize = 12.5.sp,
@@ -1008,6 +1034,7 @@ private fun OverviewTab(
                             text = when {
                                 activePeer?.connected != true -> "Offline"
                                 activePeer.linkKind.contains("Direct", ignoreCase = true) -> "Direct"
+                                activePeer.linkKind == "BluetoothRfcomm" -> "Bluetooth"
                                 else -> activePeer.linkKind.ifBlank { "Relay" }
                             },
                             fontSize = 20.sp,
@@ -1016,7 +1043,11 @@ private fun OverviewTab(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (activePeer?.connected == true) "Peer-to-peer" else "No active link",
+                            text = when {
+                                activePeer?.connected != true -> "No active link"
+                                activePeer.linkKind == "BluetoothRfcomm" -> "Offline Noise_IK"
+                                else -> "Peer-to-peer"
+                            },
                             fontSize = 12.sp,
                             color = BridgePalette.MutedInk,
                         )
@@ -1125,6 +1156,16 @@ private fun OverviewTab(
                     enabled = !mediaPermGranted,
                     onAction = onGrantMedia,
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
+                    PermissionRow(
+                        title = "Bluetooth offline link",
+                        subtitle = if (btPermGranted) "Granted · RFCOMM fallback active when offline" else "Needed for offline Bluetooth RFCOMM sync",
+                        actionLabel = if (btPermGranted) "Granted" else "Grant",
+                        enabled = !btPermGranted,
+                        onAction = onGrantBt,
+                    )
+                }
             }
         }
     }

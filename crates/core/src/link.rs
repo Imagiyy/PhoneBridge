@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use iroh::EndpointId;
 use thiserror::Error;
 
-use crate::proto::Envelope;
+use crate::{pairing::PairedDevice, proto::Envelope};
 
 /// Underlying transport kind for a live link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,11 @@ pub enum LinkError {
 pub trait PeerTrustStore: Send + Sync {
     /// Returns true only when `peer` is paired and not revoked.
     async fn is_trusted(&self, peer: &EndpointId) -> bool;
+
+    /// Returns the paired device record if `peer` is paired and not revoked.
+    async fn get_trusted_device(&self, _peer: &EndpointId) -> Option<PairedDevice> {
+        None
+    }
 }
 
 /// Abstract bidirectional framed protobuf link (iroh, USB-TCP+Noise, or RFCOMM+Noise).
@@ -58,6 +63,11 @@ pub trait Link: Send + Sync {
 
     /// Returns true while the underlying connection has not been closed.
     fn is_alive(&self) -> bool;
+
+    /// Returns the current round-trip time estimate in milliseconds, if known.
+    fn rtt_ms(&self) -> Option<u64> {
+        None
+    }
 
     /// Gracefully closes the link.
     async fn close(&self, reason: &str);
