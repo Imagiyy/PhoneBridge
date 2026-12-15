@@ -21,7 +21,7 @@ use phonebridge_core::{
         Body, FsListResponse, FsManifest, FsMutateRequest, FsMutateResponse, FsReadResponse,
         FsRoot, FsStatResponse, FsWriteResponse, SyncEntry as ProtoSyncEntry,
     },
-    transfer::compute_blake3_file,
+    transfer::compute_blake3_file_async,
 };
 use phonebridge_sync::{
     Action, FileRecord, Side, join_rel, reconcile, scan_dir_with_cache, synced_record,
@@ -234,7 +234,7 @@ async fn pull_to_sync(
                 if expected_blake3_hex.is_empty() {
                     return Ok(dest);
                 }
-                if let Ok((hash, _)) = compute_blake3_file(&dest) {
+                if let Ok((hash, _)) = compute_blake3_file_async(dest.clone()).await {
                     if hex::encode(hash) == expected_blake3_hex {
                         return Ok(dest);
                     }
@@ -446,7 +446,7 @@ async fn do_camera_backup(state: &Arc<DaemonState>, peer_id: EndpointId) -> Resu
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         if done {
-            let (hash, _) = compute_blake3_file(&dest)?;
+            let (hash, _) = compute_blake3_file_async(dest.clone()).await?;
             let db = state.sync_db();
             let db = db.lock().expect("sync db lock");
             db.camera_upsert(&name, entry.size, entry.mtime_ms, &hex::encode(hash))?;

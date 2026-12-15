@@ -35,7 +35,7 @@ use phonebridge_core::{
     sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done,
-        build_file_offer_rel, stream_file_chunks,
+        build_file_offer_rel_async, stream_file_chunks,
     },
 };
 use qrcode::{Color, QrCode};
@@ -1093,9 +1093,44 @@ impl DaemonState {
         if let Some(ref input) = self.virtual_input {
             input.release_all();
         }
-        let mut guard = self.peers.write().await;
-        if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
-            guard.remove(&peer_id);
+        let peer_gone = {
+            let mut guard = self.peers.write().await;
+            if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
+                guard.remove(&peer_id);
+                true
+            } else {
+                false
+            }
+        };
+        if peer_gone {
+            self.drop_incoming_for_peer(&peer_id).await;
+        }
+    }
+
+    /// Drops half-finished incoming transfers from a peer whose link is gone.
+    /// The `.part` files stay on disk, so re-sending the same file resumes it.
+    async fn drop_incoming_for_peer(&self, peer_id: &EndpointId) {
+        let dropped: Vec<String> = {
+            let mut rx_map = self.incoming_rx.lock().await;
+            let ids: Vec<String> = rx_map
+                .iter()
+                .filter(|(_, (owner, _))| owner == peer_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                rx_map.remove(id);
+            }
+            ids
+        };
+        if dropped.is_empty() {
+            return;
+        }
+        let mut transfers = self.transfers.write().await;
+        for id in dropped {
+            if let Some(st) = transfers.get_mut(&id) {
+                st.state = "failed".into();
+                st.error = Some("connection lost; send the file again to resume".into());
+            }
         }
     }
 
@@ -1605,7 +1640,7 @@ impl DaemonState {
                     let (_, rx) = rx_map.remove(&transfer_id).unwrap();
                     drop(rx_map);
                     let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                    match rx.finalize() {
+                    match rx.finalize_async().await {
                         Ok((saved_path, hash)) => {
                             let saved_str = saved_path.display().to_string();
                             if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
@@ -1793,7 +1828,8 @@ impl DaemonState {
         let transfer_id = format!("tx-{}", now_unix_ms());
         let msg_id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
         let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer_rel(transfer_id.clone(), &path, &rel_path, msg_id)?;
+            build_file_offer_rel_async(transfer_id.clone(), path.to_path_buf(), rel_path.to_string(), msg_id)
+                .await?;
         let link = state.get_or_connect_link(&state, peer_id).await?;
 
         state.transfers.write().await.insert(
