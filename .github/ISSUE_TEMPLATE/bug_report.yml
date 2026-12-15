@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a bug in the PhoneBridge Linux desktop app/daemon or Android app
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Desktop Daemon (phoned) / CLI (phonectl)
+        - Desktop GUI (GTK4 / libadwaita)
+        - Android App
+        - Transport / Pairing (iroh / Bluetooth RFCOMM)
+        - Sync / FUSE Mount / File Transfer
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Distro, Wayland compositor, PipeWire/BlueZ versions, Android device/OS version, PhoneBridge version.
+      placeholder: |
+        - OS / Compositor: (e.g. Fedora 43, Hyprland)
+        - Android device & ROM: (e.g. Xiaomi HyperOS / Android 15)
+        - PhoneBridge version / commit:
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`phonectl doctor` output / logs"
+      description: Paste `phonectl doctor` output and any relevant `journalctl --user -u phoned` logs (redact secrets/keys).
+      render: shell
+

@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to PhoneBridge are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-15
+
+### Added
+- End-to-end encrypted device pairing via single-use 2-minute QR codes with Ed25519 (`iroh` QUIC) and X25519 (`Noise_IK_25519_AESGCM_SHA256`) keys.
+- Offline Bluetooth RFCOMM transport fallback (`org.bluez.Profile1` with 4 KiB-chunked writes) when no IP route is available.
+- Bidirectional notification mirroring, inline replies, actions, and dismissal synchronization, including HyperOS listener auto-rebind and delivery-gated deduplication.
+- PipeWire telephony integration (`org.pipewire.Telephony`) for Bluetooth HFP calls, DTMF tones, call/media audio routing, synced contacts caller ID, and SMS threads/sending.
+- Two-way Wayland text clipboard sync (`ext-data-control-v1` / `zwlr_data_control_manager_v1`) with password-manager hint filtering.
+- Resumable, BLAKE3-verified bidirectional file transfers and Android Share Sheet target (*Send to PC*).
+- FUSE3 phone filesystem mount (`~/PhoneBridge`), two-way SQLite + version-vector folder sync (`~/PhoneBridge-Sync`), and one-way camera backup (`~/Pictures/PhoneBridge-Camera`).
+- Bidirectional MPRIS media playback controls and phone remote touchpad/keyboard input (`zwlr_virtual_pointer_v1`, `zwp_virtual_keyboard_v1`, `/dev/uinput` fallback).
+- Allowlisted, shell-free remote command execution (`~/.config/phonebridge/commands.json`).
+- GTK4 / libadwaita desktop GUI, `phonectl` CLI (including `phonectl doctor`), systemd user service (`phoned.service`), and desktop/Android release packaging scripts & CI/CD workflows.
+
+### Removed
+- Removed all Shizuku and wired/wireless ADB dependencies from the Android app and desktop daemon.
+
