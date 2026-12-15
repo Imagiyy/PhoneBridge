@@ -346,6 +346,10 @@ impl PeerTrustStore for FilePeerStore {
     }
 }
 
+/// Error returned to the laptop for filesystem requests while the phone has
+/// filesystem access switched off for it.
+const FS_DISABLED_ERROR: &str = "permission denied: filesystem access is disabled for this laptop in the PhoneBridge app";
+
 struct LivePeer {
     link: Arc<dyn Link>,
     generation: u64,
@@ -397,18 +401,24 @@ impl NodeInner {
             Ok(f) => f,
             Err(e) => return fail(e.to_string()),
         };
-        if file.seek(SeekFrom::Start(offset)).is_err() {
-            return FsReadResponse { data: vec![], eof: true, error: String::new() };
+        if let Err(e) = file.seek(SeekFrom::Start(offset)) {
+            return fail(e.to_string());
         }
         let want = length.min(256 * 1024) as usize;
         let mut buf = vec![0u8; want];
-        match file.read(&mut buf) {
-            Ok(n) => {
-                buf.truncate(n);
-                FsReadResponse { data: buf, eof: (n as u64) < length, error: String::new() }
+        // Loop until the buffer is full or EOF: FUSE treats a short reply as end-of-file,
+        // so a single short `read()` would silently truncate files on the laptop mount.
+        let mut filled = 0usize;
+        while filled < want {
+            match file.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return fail(e.to_string()),
             }
-            Err(e) => fail(e.to_string()),
         }
+        buf.truncate(filled);
+        FsReadResponse { data: buf, eof: filled < want, error: String::new() }
     }
 
     fn fs_write_at(&self, rel: &str, offset: u64, data: &[u8]) -> FsWriteResponse {
@@ -423,12 +433,17 @@ impl NodeInner {
                 return fail(e.to_string());
             }
         }
-        let mut file = match fs::OpenOptions::new().write(true).create(true).open(&path) {
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+        {
             Ok(f) => f,
             Err(e) => return fail(e.to_string()),
         };
-        if file.seek(SeekFrom::Start(offset)).is_err() {
-            return FsWriteResponse { ok: true, error: String::new() };
+        if let Err(e) = file.seek(SeekFrom::Start(offset)) {
+            return fail(e.to_string());
         }
         match file.write_all(data) {
             Ok(()) => FsWriteResponse { ok: true, error: String::new() },
@@ -457,6 +472,10 @@ impl NodeInner {
             Ok(p) => p,
             Err(e) => return ok(e),
         };
+        // Never delete, rename, or remove the shared root itself.
+        if path == self.downloads_dir && matches!(kind, 2..=4) {
+            return ok("cannot modify the shared root folder".into());
+        }
         match kind {
             1 => match fs::create_dir_all(&path) {
                 Ok(()) => ok(String::new()),
@@ -508,6 +527,7 @@ impl NodeInner {
                 match fs::OpenOptions::new()
                     .write(true)
                     .create(true)
+                    .truncate(false)
                     .open(&path)
                     .and_then(|f| f.set_len(size))
                 {
@@ -521,7 +541,12 @@ impl NodeInner {
                         return ok(e.to_string());
                     }
                 }
-                match fs::OpenOptions::new().write(true).create(true).open(&path) {
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+                {
                     Ok(_) => ok(String::new()),
                     Err(e) => ok(e.to_string()),
                 }
@@ -1103,7 +1128,7 @@ impl NodeInner {
                         Err(_) => Vec::new(),
                     }
                 };
-                let resp = FsManifest { root: r.root, entries };
+                let resp = FsManifest { root: r.root, entries, error: String::new() };
                 self.fs_reply(link, env.id, Body::FsManifest(resp)).await;
             }
             Some(Body::FsPullRequest(r)) if dev.capabilities.filesystem_mount => {
@@ -1123,6 +1148,37 @@ impl NodeInner {
                         });
                     }
                 }
+            }
+            // Filesystem access is switched off for this peer on the phone: answer at once
+            // with a clear error instead of leaving the laptop to time out.
+            Some(Body::FsListRequest(_)) => {
+                let error = FS_DISABLED_ERROR.to_string();
+                self.fs_reply(link, env.id, Body::FsListResponse(FsListResponse { error, ..Default::default() }))
+                    .await;
+            }
+            Some(Body::FsStatRequest(_)) => {
+                let error = FS_DISABLED_ERROR.to_string();
+                self.fs_reply(link, env.id, Body::FsStatResponse(FsStatResponse { error, ..Default::default() }))
+                    .await;
+            }
+            Some(Body::FsReadRequest(_)) => {
+                let error = FS_DISABLED_ERROR.to_string();
+                self.fs_reply(link, env.id, Body::FsReadResponse(FsReadResponse { error, ..Default::default() }))
+                    .await;
+            }
+            Some(Body::FsMutateRequest(_)) => {
+                let error = FS_DISABLED_ERROR.to_string();
+                self.fs_reply(link, env.id, Body::FsMutateResponse(FsMutateResponse { ok: false, error }))
+                    .await;
+            }
+            Some(Body::FsWriteRequest(_)) => {
+                let error = FS_DISABLED_ERROR.to_string();
+                self.fs_reply(link, env.id, Body::FsWriteResponse(FsWriteResponse { ok: false, error }))
+                    .await;
+            }
+            Some(Body::FsManifestRequest(r)) => {
+                let resp = FsManifest { root: r.root, entries: Vec::new(), error: FS_DISABLED_ERROR.to_string() };
+                self.fs_reply(link, env.id, Body::FsManifest(resp)).await;
             }
             _ => {}
         }
@@ -1832,6 +1888,7 @@ impl PhoneBridgeCore {
             Body::FsManifest(FsManifest {
                 root: FsRoot::Camera as i32,
                 entries,
+                error: String::new(),
             }),
         ));
         Ok(())

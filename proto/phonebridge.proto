@@ -414,6 +414,8 @@ message FsManifestRequest {
 message FsManifest {
   FsRoot root = 1;
   repeated SyncEntry entries = 2;
+  // Non-empty when the responder refused the request (e.g. filesystem access disabled).
+  string error = 3;
 }
 
 message FsPullRequest {

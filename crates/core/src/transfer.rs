@@ -80,7 +80,7 @@ impl IncomingFileReceiver {
             .clone()
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid blake3 hash length"))?;
-        let safe_name = sanitize_filename(&offer.file_name).map_err(anyhow::Error::msg)?;
+        let mut safe_name = sanitize_filename(&offer.file_name).map_err(anyhow::Error::msg)?;
 
         fs::create_dir_all(dest_dir)?;
         let partial_dir = dest_dir.join(".partial");
@@ -97,6 +97,11 @@ impl IncomingFileReceiver {
             )
         } else {
             let rel = sanitize_rel_path(&offer.rel_path).map_err(anyhow::Error::msg)?;
+            // The exact destination name comes from `rel_path` (which keeps dotfiles
+            // like `.nomedia`), not from the display `file_name`.
+            if let Some(name) = rel.file_name().and_then(|n| n.to_str()) {
+                safe_name = name.to_string();
+            }
             let parent = rel.parent().map(|p| p.to_path_buf()).unwrap_or_default();
             let subdir = if parent.as_os_str().is_empty() {
                 dest_dir.to_path_buf()
@@ -144,6 +149,7 @@ impl IncomingFileReceiver {
 
         let mut file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(&part_path)?;
@@ -427,6 +433,23 @@ mod tests {
         let (saved2, _) = rx2.finalize().unwrap();
         assert_eq!(saved2, saved);
         assert_eq!(fs::read(&saved2).unwrap(), payload2);
+    }
+
+    #[test]
+    fn rel_path_transfer_keeps_dotfile_name() {
+        let dst_dir = tempfile::tempdir().unwrap();
+        let payload = b"".to_vec();
+        let hash = blake3::hash(&payload);
+        let offer = FileOffer {
+            transfer_id: "t11".into(),
+            file_name: "nomedia".into(),
+            total_bytes: 0,
+            blake3_hash: hash.as_bytes().to_vec(),
+            rel_path: "Pictures/.nomedia".into(),
+        };
+        let (rx, _) = IncomingFileReceiver::prepare(dst_dir.path(), &offer).unwrap();
+        let (saved, _) = rx.finalize().unwrap();
+        assert_eq!(saved, dst_dir.path().join("Pictures/.nomedia"));
     }
 }
 
