@@ -2,6 +2,7 @@ package com.phonebridge.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
@@ -67,6 +68,19 @@ object RfcommTransport {
     }
 
     @SuppressLint("MissingPermission")
+    private fun isLikelyLaptop(dev: BluetoothDevice, peer: PeerInfo, cachedMac: String?): Boolean {
+        if (cachedMac != null && dev.address == cachedMac) return true
+        val name = dev.name
+        if (name != null && peer.name.isNotBlank() &&
+            (name.equals(peer.name, ignoreCase = true) || name.contains(peer.name, ignoreCase = true))
+        ) {
+            return true
+        }
+        if (dev.uuids?.any { it.uuid == SERVICE_UUID } == true) return true
+        return dev.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER
+    }
+
+    @SuppressLint("MissingPermission")
     private fun connectOnePeer(
         context: Context,
         core: PhoneBridgeCore,
@@ -76,14 +90,19 @@ object RfcommTransport {
         val prefs = context.getSharedPreferences("rfcomm_prefs", Context.MODE_PRIVATE)
         val cachedMac = prefs.getString("mac_${peer.endpointId}", null)
 
-        val candidates = bonded.sortedBy { dev ->
-            when {
-                cachedMac != null && dev.address == cachedMac -> 0
-                dev.name?.equals(peer.name, ignoreCase = true) == true -> 1
-                dev.name?.contains(peer.name, ignoreCase = true) == true -> 2
-                else -> 3
+        // Only try devices that can be the laptop. Connecting to every bonded device
+        // (headphones, car kits, watches) wastes seconds per device and pokes them.
+        val candidates = bonded
+            .filter { dev -> isLikelyLaptop(dev, peer, cachedMac) }
+            .sortedBy { dev ->
+                when {
+                    cachedMac != null && dev.address == cachedMac -> 0
+                    dev.name?.equals(peer.name, ignoreCase = true) == true -> 1
+                    dev.uuids?.any { it.uuid == SERVICE_UUID } == true -> 2
+                    dev.name?.contains(peer.name, ignoreCase = true) == true -> 3
+                    else -> 4
+                }
             }
-        }
 
         for (dev in candidates) {
             if (core.listPeers().any { it.endpointId == peer.endpointId && it.connected }) {
