@@ -195,4 +195,3 @@ async fn cmd_first_line(bin: &str, args: &[&str]) -> Option<String> {
 fn yes_no(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
-

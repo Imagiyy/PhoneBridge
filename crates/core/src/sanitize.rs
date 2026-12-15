@@ -34,9 +34,7 @@ pub fn sanitize_dial_number(raw: &str) -> Result<String, &'static str> {
         if matches!(ch, ' ' | '-' | '.' | '(' | ')') {
             continue;
         }
-        if ch == '+' && out.is_empty() {
-            out.push(ch);
-        } else if ch.is_ascii_digit() || matches!(ch, '*' | '#') {
+        if (ch == '+' && out.is_empty()) || ch.is_ascii_digit() || matches!(ch, '*' | '#') {
             out.push(ch);
         } else {
             return Err("phone number contains invalid characters");
@@ -109,9 +107,36 @@ pub fn sanitize_filename(raw: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
+/// Directory names reserved for PhoneBridge bookkeeping inside a transfer root.
+/// Remote relative paths may never address them.
+pub const RESERVED_DIR_NAMES: [&str; 3] = [".partial", ".phonebridge-trash", ".phonebridge"];
+
+/// Sanitizes one component of a remote relative (sync / FUSE) path.
+///
+/// Unlike [`sanitize_filename`], leading dots are kept so dotfiles such as
+/// `.nomedia` or `.gitignore` keep their real names when synced.
+fn sanitize_path_component(raw: &str) -> Result<String, &'static str> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && *c != '\0' && *c != '/' && *c != '\\')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err("path component is empty or invalid");
+    }
+    if RESERVED_DIR_NAMES.contains(&trimmed) {
+        return Err("path uses a reserved PhoneBridge directory");
+    }
+    if trimmed.len() > MAX_FILENAME_BYTES {
+        return Err("path component is too long");
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Sanitizes a remote relative path (`/`-separated, no leading slash) into a
-/// safe nested relative path. Rejects traversal (`..`), absolute paths, and
-/// empty results. Used to jail sync/FUSE paths under a transfer root.
+/// safe nested relative path. Rejects traversal (`..`), absolute paths,
+/// reserved bookkeeping directories, and empty results. Used to jail
+/// sync/FUSE paths under a transfer root.
 pub fn sanitize_rel_path(raw: &str) -> Result<PathBuf, &'static str> {
     if raw.is_empty() {
         return Ok(PathBuf::new());
@@ -127,7 +152,7 @@ pub fn sanitize_rel_path(raw: &str) -> Result<PathBuf, &'static str> {
         if comp == ".." {
             return Err("path traversal not allowed");
         }
-        out.push(sanitize_filename(comp)?);
+        out.push(sanitize_path_component(comp)?);
     }
     if out.as_os_str().is_empty() {
         return Err("path is empty");
@@ -174,32 +199,69 @@ mod tests {
     #[test]
     fn rejects_traversal_and_strips_control_chars() {
         assert_eq!(sanitize_filename("../../etc/passwd").unwrap(), "passwd");
-        assert_eq!(sanitize_filename("..").is_err(), true);
-        assert_eq!(sanitize_filename("...").is_err(), true);
+        assert!(sanitize_filename("..").is_err());
+        assert!(sanitize_filename("...").is_err());
         assert_eq!(sanitize_filename("a\0b\nc.txt").unwrap(), "abc.txt");
-        assert_eq!(sanitize_filename("C:\\Users\\evil\\photo.jpg").unwrap(), "photo.jpg");
+        assert_eq!(
+            sanitize_filename("C:\\Users\\evil\\photo.jpg").unwrap(),
+            "photo.jpg"
+        );
     }
 
     #[test]
     fn sanitizes_relative_paths_and_blocks_traversal() {
-        assert_eq!(sanitize_rel_path("a/b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(
+            sanitize_rel_path("a/b.txt").unwrap(),
+            PathBuf::from("a/b.txt")
+        );
         assert_eq!(sanitize_rel_path("").unwrap(), PathBuf::new());
-        assert_eq!(sanitize_rel_path("./a//b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(
+            sanitize_rel_path("./a//b.txt").unwrap(),
+            PathBuf::from("a/b.txt")
+        );
         assert!(sanitize_rel_path("../etc/passwd").is_err());
         assert!(sanitize_rel_path("a/../../b").is_err());
         assert!(sanitize_rel_path("/abs/path").is_err());
-        assert_eq!(sanitize_rel_path("DCIM/Camera/IMG 1.jpg").unwrap(), PathBuf::from("DCIM/Camera/IMG 1.jpg"));
+        assert_eq!(
+            sanitize_rel_path("DCIM/Camera/IMG 1.jpg").unwrap(),
+            PathBuf::from("DCIM/Camera/IMG 1.jpg")
+        );
+    }
+
+    #[test]
+    fn rel_paths_keep_dotfiles_but_block_reserved_dirs() {
+        assert_eq!(
+            sanitize_rel_path(".nomedia").unwrap(),
+            PathBuf::from(".nomedia")
+        );
+        assert_eq!(
+            sanitize_rel_path("proj/.gitignore").unwrap(),
+            PathBuf::from("proj/.gitignore")
+        );
+        assert!(sanitize_rel_path(".partial/x.part").is_err());
+        assert!(sanitize_rel_path("a/.phonebridge-trash/x").is_err());
+        assert!(sanitize_rel_path("a/\u{0}/b").is_err());
+        assert!(sanitize_rel_path(&"x".repeat(MAX_FILENAME_BYTES + 1)).is_err());
     }
 
     #[test]
     fn sanitizes_desktop_text() {
-        assert_eq!(sanitize_desktop_text("Foo\nExec=sh %u\r\n  Bar\0", "App"), "Foo Exec=sh u Bar");
-        assert_eq!(sanitize_desktop_text("   \n\t ", "Android App"), "Android App");
+        assert_eq!(
+            sanitize_desktop_text("Foo\nExec=sh %u\r\n  Bar\0", "App"),
+            "Foo Exec=sh u Bar"
+        );
+        assert_eq!(
+            sanitize_desktop_text("   \n\t ", "Android App"),
+            "Android App"
+        );
     }
 
     #[test]
     fn validates_dial_numbers_dtmf_and_contact_matching() {
-        assert_eq!(sanitize_dial_number("+91 (987) 654-3210").unwrap(), "+919876543210");
+        assert_eq!(
+            sanitize_dial_number("+91 (987) 654-3210").unwrap(),
+            "+919876543210"
+        );
         assert_eq!(sanitize_dial_number("*#06#").unwrap(), "*#06#");
         assert!(sanitize_dial_number("<1234>").is_err());
         assert!(sanitize_dial_number("").is_err());
@@ -209,4 +271,3 @@ mod tests {
         assert!(!phone_numbers_match("1234567", "7654321"));
     }
 }
-

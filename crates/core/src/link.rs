@@ -72,4 +72,3 @@ pub trait Link: Send + Sync {
     /// Gracefully closes the link.
     async fn close(&self, reason: &str);
 }
-

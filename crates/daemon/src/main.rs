@@ -22,7 +22,9 @@ use clap::Parser;
 use phonebridge_core::DeviceIdentity;
 use tracing_subscriber::EnvFilter;
 
-use crate::{daemon::DaemonState, keystore::load_or_create_secret_service_identity, store::DeviceStore};
+use crate::{
+    daemon::DaemonState, keystore::load_or_create_secret_service_identity, store::DeviceStore,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "phoned", about = "PhoneBridge background daemon")]
@@ -45,29 +47,29 @@ struct Args {
 }
 
 fn default_state_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("phonebridge");
-        }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg).join("phonebridge");
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     PathBuf::from(home).join(".config/phonebridge")
 }
 
 fn default_socket_path() -> PathBuf {
-    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
-        if !rt.is_empty() {
-            return PathBuf::from(rt).join("phonebridge/phoned.sock");
-        }
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR")
+        && !rt.is_empty()
+    {
+        return PathBuf::from(rt).join("phonebridge/phoned.sock");
     }
     PathBuf::from("/tmp/phonebridge-phoned.sock")
 }
 
 fn default_downloads_dir() -> PathBuf {
-    if let Ok(dl) = std::env::var("XDG_DOWNLOAD_DIR") {
-        if !dl.is_empty() {
-            return PathBuf::from(dl).join("PhoneBridge");
-        }
+    if let Ok(dl) = std::env::var("XDG_DOWNLOAD_DIR")
+        && !dl.is_empty()
+    {
+        return PathBuf::from(dl).join("PhoneBridge");
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     PathBuf::from(home).join("Downloads/PhoneBridge")
@@ -99,14 +101,8 @@ async fn main() -> Result<()> {
     };
 
     let store = Arc::new(DeviceStore::open(&state_dir)?);
-    let (state, notif_rx, clip_rx, tel_rx, media_audio_rx) = DaemonState::new(
-        identity,
-        local_hostname(),
-        store,
-        downloads_dir,
-        state_dir,
-    )
-    .await?;
+    let (state, notif_rx, clip_rx, tel_rx, media_audio_rx) =
+        DaemonState::new(identity, local_hostname(), store, downloads_dir, state_dir).await?;
     state
         .run(&sock_path, notif_rx, clip_rx, tel_rx, media_audio_rx)
         .await

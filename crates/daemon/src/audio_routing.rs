@@ -103,7 +103,9 @@ impl MediaAudioManager {
             self.inner.last_disconnect_attempt.lock().await.clear();
         }
         self.inner.apply_target_now(target).await?;
-        self.inner.reconcile(target == CallAudioTargetChoice::Phone).await?;
+        self.inner
+            .reconcile(target == CallAudioTargetChoice::Phone)
+            .await?;
         Ok(self.inner.snapshot.read().await.clone())
     }
 }
@@ -122,8 +124,7 @@ impl InnerMediaRouter {
                     continue;
                 }
             };
-            let Ok(mut stream) =
-                zbus::MessageStream::for_match_rule(rule, &self.dbus, None).await
+            let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &self.dbus, None).await
             else {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
@@ -167,13 +168,13 @@ impl InnerMediaRouter {
             .context("org.bluez ObjectManager.GetManagedObjects failed")?;
 
         let mut active_a2dp_devices: Vec<String> = Vec::new();
-        for (_path, ifaces) in &objs {
+        for ifaces in objs.values() {
             if let Some(mt_props) = ifaces.get(MEDIA_TRANSPORT_IFACE) {
                 let uuid = owned_str(mt_props.get("UUID")).unwrap_or_default();
-                if uuid.eq_ignore_ascii_case(UUID_A2DP_SINK) {
-                    if let Some(dev_path) = owned_obj_path(mt_props.get("Device")) {
-                        active_a2dp_devices.push(dev_path);
-                    }
+                if uuid.eq_ignore_ascii_case(UUID_A2DP_SINK)
+                    && let Some(dev_path) = owned_obj_path(mt_props.get("Device"))
+                {
+                    active_a2dp_devices.push(dev_path);
                 }
             }
         }
@@ -195,8 +196,7 @@ impl InnerMediaRouter {
             }
             let path_str = obj_path.as_str().to_string();
             let connected = owned_bool(dev_props.get("Connected")).unwrap_or(false);
-            let a2dp_connected =
-                connected && active_a2dp_devices.iter().any(|p| p == &path_str);
+            let a2dp_connected = connected && active_a2dp_devices.iter().any(|p| p == &path_str);
             out.push(PhoneBluezDevice {
                 object_path: path_str,
                 connected,
@@ -270,10 +270,8 @@ impl InnerMediaRouter {
                     }
                     ok
                 };
-                if should_attempt {
-                    if let Err(err) = self.disconnect_a2dp(&dev.object_path).await {
-                        warn!("failed disconnecting phone Bluetooth A2DP profile: {err}");
-                    }
+                if should_attempt && let Err(err) = self.disconnect_a2dp(&dev.object_path).await {
+                    warn!("failed disconnecting phone Bluetooth A2DP profile: {err}");
                 }
             }
             // Refresh state after disconnect attempt so snapshot is accurate right away.
@@ -302,7 +300,10 @@ impl InnerMediaRouter {
 
     async fn disconnect_a2dp(&self, device_path: &str) -> Result<()> {
         let proxy = Proxy::new(&self.dbus, BLUEZ_SERVICE, device_path, DEVICE1_IFACE).await?;
-        match proxy.call::<_, _, ()>("DisconnectProfile", &(UUID_A2DP_SOURCE,)).await {
+        match proxy
+            .call::<_, _, ()>("DisconnectProfile", &(UUID_A2DP_SOURCE,))
+            .await
+        {
             Ok(()) => {
                 info!("disconnected phone Bluetooth A2DP media audio (plays on phone)");
                 Ok(())
@@ -314,7 +315,10 @@ impl InnerMediaRouter {
 
     async fn connect_a2dp(&self, device_path: &str) -> Result<()> {
         let proxy = Proxy::new(&self.dbus, BLUEZ_SERVICE, device_path, DEVICE1_IFACE).await?;
-        match proxy.call::<_, _, ()>("ConnectProfile", &(UUID_A2DP_SOURCE,)).await {
+        match proxy
+            .call::<_, _, ()>("ConnectProfile", &(UUID_A2DP_SOURCE,))
+            .await
+        {
             Ok(()) => {
                 info!("connected phone Bluetooth A2DP media audio (plays on laptop)");
                 Ok(())
@@ -386,9 +390,16 @@ mod tests {
             UUID_A2DP_SINK.to_string(),
             "0000111e-0000-1000-8000-00805f9b34fb".to_string(),
         ];
-        assert!(!is_phone_bluez_device("audio-headset", 0x240404, &headset_uuids));
+        assert!(!is_phone_bluez_device(
+            "audio-headset",
+            0x240404,
+            &headset_uuids
+        ));
         // Even if a wearable lists extra UUIDs, headset icons are never treated as phones.
-        assert!(!is_phone_bluez_device("audio-headset", 0x240404, &phone_uuids));
+        assert!(!is_phone_bluez_device(
+            "audio-headset",
+            0x240404,
+            &phone_uuids
+        ));
     }
 }
-

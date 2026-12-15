@@ -31,7 +31,10 @@ pub async fn load_or_create_secret_service_identity() -> Result<DeviceIdentity> 
         if item.is_locked().await.unwrap_or(false) {
             item.unlock().await?;
         }
-        let secret = item.secret().await.context("failed to read identity secret")?;
+        let secret = item
+            .secret()
+            .await
+            .context("failed to read identity secret")?;
         let raw = Zeroizing::new(secret.as_bytes().to_vec());
         return DeviceIdentity::from_secret_blob(&raw)
             .map_err(|e| anyhow::anyhow!("invalid stored device identity: {e}"));
@@ -45,4 +48,3 @@ pub async fn load_or_create_secret_service_identity() -> Result<DeviceIdentity> 
         .context("failed to store device identity in Secret Service")?;
     Ok(identity)
 }
-

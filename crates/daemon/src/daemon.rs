@@ -35,7 +35,7 @@ use phonebridge_core::{
     sanitize::{sanitize_desktop_text, sanitize_dial_number},
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done,
-        build_file_offer_rel, stream_file_chunks,
+        build_file_offer_rel_async, stream_file_chunks,
     },
 };
 use qrcode::{Color, QrCode};
@@ -254,10 +254,10 @@ impl DaemonState {
         let mut connected = 0usize;
         let live_guard = self.peers.read().await;
         for d in &active {
-            if let Ok(id) = d.parsed_endpoint_id() {
-                if live_guard.get(&id).is_some_and(|p| p.link.is_alive()) {
-                    connected += 1;
-                }
+            if let Ok(id) = d.parsed_endpoint_id()
+                && live_guard.get(&id).is_some_and(|p| p.link.is_alive())
+            {
+                connected += 1;
             }
         }
         let rfcomm_on = self.rfcomm_registered.load(Ordering::Relaxed);
@@ -294,7 +294,11 @@ impl DaemonState {
         DoctorCheck {
             name: "wayland_clipboard_input".into(),
             ok: clip && input,
-            status: if clip && input { "ok".into() } else { "warn".into() },
+            status: if clip && input {
+                "ok".into()
+            } else {
+                "warn".into()
+            },
             detail: format!(
                 "clipboard_watcher={}, virtual_input={}",
                 if clip { "active" } else { "inactive" },
@@ -315,10 +319,10 @@ impl DaemonState {
     pub(crate) fn sync_root(&self) -> PathBuf {
         // Dedicated sync folder, separate from the downloads/receive dir
         // (which may be a project directory that must never be mirrored).
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() {
-                return PathBuf::from(home).join("PhoneBridge-Sync");
-            }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return PathBuf::from(home).join("PhoneBridge-Sync");
         }
         self.downloads_dir.join("Sync")
     }
@@ -326,11 +330,7 @@ impl DaemonState {
     pub(crate) fn camera_backup_dir(&self) -> PathBuf {
         // downloads_dir is ~/Downloads/PhoneBridge; camera backup lives in
         // ~/Pictures/PhoneBridge-Camera.
-        if let Some(home) = self
-            .downloads_dir
-            .parent()
-            .and_then(|p| p.parent())
-        {
+        if let Some(home) = self.downloads_dir.parent().and_then(|p| p.parent()) {
             return home.join("Pictures").join("PhoneBridge-Camera");
         }
         self.downloads_dir.join("camera-backup")
@@ -353,10 +353,11 @@ impl DaemonState {
             if !live.link.is_alive() {
                 continue;
             }
-            if let Ok(Some(dev)) = self.store.get(&peer_id.to_string()) {
-                if !dev.revoked && dev.capabilities.filesystem_mount {
-                    return Some(*peer_id);
-                }
+            if let Ok(Some(dev)) = self.store.get(&peer_id.to_string())
+                && !dev.revoked
+                && dev.capabilities.filesystem_mount
+            {
+                return Some(*peer_id);
             }
         }
         None
@@ -392,9 +393,7 @@ impl DaemonState {
         }
     }
 
-    pub(crate) fn phone_mount_slot(
-        &self,
-    ) -> &Mutex<Option<crate::fuse_mount::MountHandle>> {
+    pub(crate) fn phone_mount_slot(&self) -> &Mutex<Option<crate::fuse_mount::MountHandle>> {
         &self.phone_mount
     }
 
@@ -917,7 +916,7 @@ impl DaemonState {
                     Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => continue,
                     Some(LinkKind::BluetoothRfcomm) => {
                         // On offline RFCOMM fallback: periodically try upgrading back to Iroh.
-                        if tick % 4 != 0 {
+                        if !tick.is_multiple_of(4) {
                             continue;
                         }
                     }
@@ -975,7 +974,10 @@ impl DaemonState {
             if dev.as_ref().is_some_and(|d| d.capabilities.remote_commands) {
                 cmd_state.push_command_list(&peer_id).await;
             }
-            if dev.as_ref().is_some_and(|d| d.capabilities.calls || d.capabilities.sms) {
+            if dev
+                .as_ref()
+                .is_some_and(|d| d.capabilities.calls || d.capabilities.sms)
+            {
                 cmd_state.request_contacts(&peer_id).await;
             }
             if dev.as_ref().is_some_and(|d| d.capabilities.sms) {
@@ -1093,9 +1095,47 @@ impl DaemonState {
         if let Some(ref input) = self.virtual_input {
             input.release_all();
         }
-        let mut guard = self.peers.write().await;
-        if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
-            guard.remove(&peer_id);
+        let peer_gone = {
+            let mut guard = self.peers.write().await;
+            if guard
+                .get(&peer_id)
+                .is_some_and(|p| p.generation == generation)
+            {
+                guard.remove(&peer_id);
+                true
+            } else {
+                false
+            }
+        };
+        if peer_gone {
+            self.drop_incoming_for_peer(&peer_id).await;
+        }
+    }
+
+    /// Drops half-finished incoming transfers from a peer whose link is gone.
+    /// The `.part` files stay on disk, so re-sending the same file resumes it.
+    async fn drop_incoming_for_peer(&self, peer_id: &EndpointId) {
+        let dropped: Vec<String> = {
+            let mut rx_map = self.incoming_rx.lock().await;
+            let ids: Vec<String> = rx_map
+                .iter()
+                .filter(|(_, (owner, _))| owner == peer_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                rx_map.remove(id);
+            }
+            ids
+        };
+        if dropped.is_empty() {
+            return;
+        }
+        let mut transfers = self.transfers.write().await;
+        for id in dropped {
+            if let Some(st) = transfers.get_mut(&id) {
+                st.state = "failed".into();
+                st.error = Some("connection lost; send the file again to resume".into());
+            }
         }
     }
 
@@ -1116,10 +1156,10 @@ impl DaemonState {
         let now = Instant::now();
         {
             let mut last = self.last_input_denied.lock().await;
-            if let Some(prev) = *last {
-                if now.duration_since(prev) < Duration::from_secs(3) {
-                    return;
-                }
+            if let Some(prev) = *last
+                && now.duration_since(prev) < Duration::from_secs(3)
+            {
+                return;
             }
             *last = Some(now);
         }
@@ -1132,7 +1172,8 @@ impl DaemonState {
             body: Some(Body::RemoteCommandResult(RemoteCommandResult {
                 command_id: "remote_input".into(),
                 ok: false,
-                message: "Remote input is OFF on Laptop — enable it in Desktop GUI -> Devices".into(),
+                message: "Remote input is OFF on Laptop — enable it in Desktop GUI -> Devices"
+                    .into(),
             })),
         };
         let _ = link.send_envelope(&env).await;
@@ -1184,7 +1225,10 @@ impl DaemonState {
                             .verify_and_consume(&req.token, now_unix_ms())
                             .err()
                             .map(|e| e.to_string()),
-                        None => Some("no active pairing session (click '+ Pair new phone' on Desktop first)".into()),
+                        None => Some(
+                            "no active pairing session (click '+ Pair new phone' on Desktop first)"
+                                .into(),
+                        ),
                     }
                 };
                 let resp = match reject_reason {
@@ -1238,8 +1282,11 @@ impl DaemonState {
                             } else {
                                 post.app_name.clone()
                             };
-                            self.record_activity("notification", format!("Notification from {app}"))
-                                .await;
+                            self.record_activity(
+                                "notification",
+                                format!("Notification from {app}"),
+                            )
+                            .await;
                         }
                     }
                 }
@@ -1265,10 +1312,10 @@ impl DaemonState {
                 );
             }
             Some(Body::MediaCommand(cmd)) if dev.capabilities.media_control => {
-                if let Some(ref dbus) = self.dbus {
-                    if let Err(err) = mpris::control_desktop_media(dbus, &cmd.action).await {
-                        warn!("MPRIS command failed: {err}");
-                    }
+                if let Some(ref dbus) = self.dbus
+                    && let Err(err) = mpris::control_desktop_media(dbus, &cmd.action).await
+                {
+                    warn!("MPRIS command failed: {err}");
                 }
             }
             Some(Body::ClipboardUpdate(update)) if dev.capabilities.clipboard => {
@@ -1278,14 +1325,14 @@ impl DaemonState {
                         .accept_incoming(&update)
                         .map(|(m, d)| (m.to_string(), d.to_vec()))
                 };
-                if let Some((mime, bytes)) = accepted {
-                    if let Some(ref h) = self.clipboard_handle {
-                        if let Err(err) = h.set_selection(mime.clone(), bytes) {
-                            warn!("failed setting Wayland clipboard: {err}");
-                        } else {
-                            self.record_activity("clipboard", format!("Clipboard synced ({mime})"))
-                                .await;
-                        }
+                if let Some((mime, bytes)) = accepted
+                    && let Some(ref h) = self.clipboard_handle
+                {
+                    if let Err(err) = h.set_selection(mime.clone(), bytes) {
+                        warn!("failed setting Wayland clipboard: {err}");
+                    } else {
+                        self.record_activity("clipboard", format!("Clipboard synced ({mime})"))
+                            .await;
                     }
                 }
             }
@@ -1324,7 +1371,10 @@ impl DaemonState {
                     return;
                 }
                 let (ok, message) = if !dev.capabilities.remote_commands {
-                    (false, "Enable 'Remote commands' in Laptop Desktop GUI -> Devices".into())
+                    (
+                        false,
+                        "Enable 'Remote commands' in Laptop Desktop GUI -> Devices".into(),
+                    )
                 } else {
                     self.commands.execute(&exec.command_id).await
                 };
@@ -1345,23 +1395,29 @@ impl DaemonState {
                 let _ = link.send_envelope(&res_env).await;
             }
             Some(Body::FsListResponse(r)) => {
-                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::List(r)).await;
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::List(r))
+                    .await;
             }
             Some(Body::FsStatResponse(r)) => {
-                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Stat(r)).await;
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Stat(r))
+                    .await;
             }
             Some(Body::FsReadResponse(r)) => {
-                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Read(r)).await;
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Read(r))
+                    .await;
             }
             Some(Body::FsMutateResponse(r)) => {
-                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Mutate(r)).await;
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Mutate(r))
+                    .await;
             }
             Some(Body::FsWriteResponse(r)) => {
-                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Write(r)).await;
+                self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Write(r))
+                    .await;
             }
             Some(Body::FsManifest(r)) => {
                 if env.reply_to != 0 {
-                    self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Manifest(r)).await;
+                    self.complete_fs(env.reply_to, crate::sync_service::FsResponse::Manifest(r))
+                        .await;
                 } else {
                     // Unsolicited camera manifest broadcast from the phone.
                     *self.camera_manifest_latest.write().await = r.entries.clone();
@@ -1564,10 +1620,11 @@ impl DaemonState {
                     if let Err(err) = self.apply_media_audio_target(target).await {
                         warn!("phone request to change media audio target failed: {err}");
                     }
-                } else if req.stream == AudioStreamKind::Call as i32 && dev.capabilities.calls {
-                    if let Err(err) = self.apply_call_audio_target(target).await {
-                        warn!("phone request to change call audio target failed: {err}");
-                    }
+                } else if req.stream == AudioStreamKind::Call as i32
+                    && dev.capabilities.calls
+                    && let Err(err) = self.apply_call_audio_target(target).await
+                {
+                    warn!("phone request to change call audio target failed: {err}");
                 }
             }
             _ => {}
@@ -1605,7 +1662,7 @@ impl DaemonState {
                     let (_, rx) = rx_map.remove(&transfer_id).unwrap();
                     drop(rx_map);
                     let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                    match rx.finalize() {
+                    match rx.finalize_async().await {
                         Ok((saved_path, hash)) => {
                             let saved_str = saved_path.display().to_string();
                             if let Some(st) = self.transfers.write().await.get_mut(&transfer_id) {
@@ -1667,10 +1724,15 @@ impl DaemonState {
         state: &Arc<Self>,
         peer_id: EndpointId,
     ) -> Result<Arc<dyn Link>> {
-        if let Some(existing) = self.peers.read().await.get(&peer_id).map(|p| p.link.clone()) {
-            if existing.is_alive() {
-                return Ok(existing);
-            }
+        if let Some(existing) = self
+            .peers
+            .read()
+            .await
+            .get(&peer_id)
+            .map(|p| p.link.clone())
+            && existing.is_alive()
+        {
+            return Ok(existing);
         }
         let link: Arc<dyn Link> =
             tokio::time::timeout(Duration::from_secs(8), self.node.connect_trusted(peer_id))
@@ -1792,8 +1854,13 @@ impl DaemonState {
 
         let transfer_id = format!("tx-{}", now_unix_ms());
         let msg_id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
-        let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer_rel(transfer_id.clone(), &path, &rel_path, msg_id)?;
+        let (offer_env, expected_hash, total_bytes, safe_name) = build_file_offer_rel_async(
+            transfer_id.clone(),
+            path.to_path_buf(),
+            rel_path.to_string(),
+            msg_id,
+        )
+        .await?;
         let link = state.get_or_connect_link(&state, peer_id).await?;
 
         state.transfers.write().await.insert(
@@ -1865,10 +1932,10 @@ impl DaemonState {
                 acc.resume_offset,
                 &state.next_msg_id,
                 move |done| {
-                    if let Ok(mut map) = transfers.try_write() {
-                        if let Some(st) = map.get_mut(&tid_prog) {
-                            st.bytes_done = done;
-                        }
+                    if let Ok(mut map) = transfers.try_write()
+                        && let Some(st) = map.get_mut(&tid_prog)
+                    {
+                        st.bytes_done = done;
                     }
                 },
             )
@@ -1942,7 +2009,11 @@ impl DaemonState {
                 );
                 let qr_json = match offer.qr.to_json() {
                     Ok(j) => j,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                    Err(e) => {
+                        return IpcResponse::Error {
+                            message: e.to_string(),
+                        };
+                    }
                 };
                 let qr_rows = build_qr_rows(&qr_json);
                 *state.pairing_session.lock().await = Some(offer.session);
@@ -1994,7 +2065,11 @@ impl DaemonState {
             IpcRequest::Ping { endpoint_id } => {
                 let target_id = match resolve_target_peer(&state.store, endpoint_id) {
                     Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                    Err(e) => {
+                        return IpcResponse::Error {
+                            message: e.to_string(),
+                        };
+                    }
                 };
                 match Self::send_ping_with_recovery(state, target_id).await {
                     Ok((pong, rtt_ms, link_kind)) => {
@@ -2021,10 +2096,10 @@ impl DaemonState {
             }
             IpcRequest::Unpair { endpoint_id } => match state.store.revoke(&endpoint_id) {
                 Ok(true) => {
-                    if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
-                        if let Some(live) = state.peers.write().await.remove(&parsed) {
-                            live.link.close("revoked").await;
-                        }
+                    if let Ok(parsed) = endpoint_id.parse::<EndpointId>()
+                        && let Some(live) = state.peers.write().await.remove(&parsed)
+                    {
+                        live.link.close("revoked").await;
                     }
                     IpcResponse::Ok {
                         message: format!("revoked {endpoint_id}"),
@@ -2041,17 +2116,18 @@ impl DaemonState {
                 endpoint_id,
                 capability,
                 enabled,
-            } => match state.store.set_capability(&endpoint_id, &capability, enabled) {
+            } => match state
+                .store
+                .set_capability(&endpoint_id, &capability, enabled)
+            {
                 Ok(()) => {
-                    if enabled {
-                        if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
-                            if capability == "remote_commands" {
-                                state.push_command_list(&parsed).await;
-                            } else if capability == "calls" || capability == "sms" {
-                                state.request_contacts(&parsed).await;
-                                if capability == "sms" {
-                                    state.request_sms_threads(&parsed, 40).await;
-                                }
+                    if enabled && let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
+                        if capability == "remote_commands" {
+                            state.push_command_list(&parsed).await;
+                        } else if capability == "calls" || capability == "sms" {
+                            state.request_contacts(&parsed).await;
+                            if capability == "sms" {
+                                state.request_sms_threads(&parsed, 40).await;
                             }
                         }
                     }
@@ -2069,7 +2145,11 @@ impl DaemonState {
             } => {
                 let target_id = match resolve_target_peer(&state.store, endpoint_id) {
                     Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                    Err(e) => {
+                        return IpcResponse::Error {
+                            message: e.to_string(),
+                        };
+                    }
                 };
                 let dev = state.store.get(&target_id.to_string()).ok().flatten();
                 if dev.as_ref().is_none_or(|d| !d.capabilities.find_phone) {
@@ -2118,7 +2198,11 @@ impl DaemonState {
             IpcRequest::SendFile { endpoint_id, path } => {
                 let target_id = match resolve_target_peer(&state.store, endpoint_id) {
                     Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                    Err(e) => {
+                        return IpcResponse::Error {
+                            message: e.to_string(),
+                        };
+                    }
                 };
                 match Self::start_file_send(state.clone(), target_id, PathBuf::from(path)).await {
                     Ok(tid) => IpcResponse::Ok {
@@ -2130,13 +2214,8 @@ impl DaemonState {
                 }
             }
             IpcRequest::ListTransfers => {
-                let list: Vec<TransferStatus> = state
-                    .transfers
-                    .read()
-                    .await
-                    .values()
-                    .cloned()
-                    .collect();
+                let list: Vec<TransferStatus> =
+                    state.transfers.read().await.values().cloned().collect();
                 IpcResponse::Transfers { transfers: list }
             }
             IpcRequest::ListNotifications => {
@@ -2228,7 +2307,11 @@ impl DaemonState {
             } => {
                 let target_id = match resolve_target_peer(&state.store, endpoint_id) {
                     Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
+                    Err(e) => {
+                        return IpcResponse::Error {
+                            message: e.to_string(),
+                        };
+                    }
                 };
                 let dev = state.store.get(&target_id.to_string()).ok().flatten();
                 if dev.as_ref().is_none_or(|d| !d.capabilities.media_control) {
@@ -2315,9 +2398,16 @@ impl DaemonState {
             IpcRequest::TelephonyStatus => IpcResponse::TelephonyStatus {
                 snapshot: state.telephony_snapshot().await,
             },
-            IpcRequest::DialCall { endpoint_id, number } => {
-                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
-                    return IpcResponse::Error { message: e.to_string() };
+            IpcRequest::DialCall {
+                endpoint_id,
+                number,
+            } => {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls)
+                {
+                    return IpcResponse::Error {
+                        message: e.to_string(),
+                    };
                 }
                 let Some(ref tel) = state.telephony else {
                     return IpcResponse::Error {
@@ -2326,17 +2416,28 @@ impl DaemonState {
                 };
                 match tel.dial(&number).await {
                     Ok(gw) => {
-                        state.record_activity("call", "Placed outgoing call".into()).await;
+                        state
+                            .record_activity("call", "Placed outgoing call".into())
+                            .await;
                         IpcResponse::Ok {
                             message: format!("dialing via {gw}"),
                         }
                     }
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
-            IpcRequest::AnswerCall { endpoint_id, call_path } => {
-                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
-                    return IpcResponse::Error { message: e.to_string() };
+            IpcRequest::AnswerCall {
+                endpoint_id,
+                call_path,
+            } => {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls)
+                {
+                    return IpcResponse::Error {
+                        message: e.to_string(),
+                    };
                 }
                 let Some(ref tel) = state.telephony else {
                     return IpcResponse::Error {
@@ -2350,12 +2451,21 @@ impl DaemonState {
                             message: format!("answered {cp}"),
                         }
                     }
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
-            IpcRequest::HangupCall { endpoint_id, call_path } => {
-                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
-                    return IpcResponse::Error { message: e.to_string() };
+            IpcRequest::HangupCall {
+                endpoint_id,
+                call_path,
+            } => {
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls)
+                {
+                    return IpcResponse::Error {
+                        message: e.to_string(),
+                    };
                 }
                 let Some(ref tel) = state.telephony else {
                     return IpcResponse::Error {
@@ -2369,12 +2479,18 @@ impl DaemonState {
                             message: format!("hung up {cp}"),
                         }
                     }
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
             IpcRequest::SendDtmf { endpoint_id, tones } => {
-                if let Err(e) = ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls) {
-                    return IpcResponse::Error { message: e.to_string() };
+                if let Err(e) =
+                    ensure_peer_capability(&state.store, endpoint_id, "calls", |c| c.calls)
+                {
+                    return IpcResponse::Error {
+                        message: e.to_string(),
+                    };
                 }
                 let Some(ref tel) = state.telephony else {
                     return IpcResponse::Error {
@@ -2385,7 +2501,9 @@ impl DaemonState {
                     Ok(()) => IpcResponse::Ok {
                         message: "DTMF tones sent".into(),
                     },
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
             IpcRequest::SetCallAudioTarget {
@@ -2410,15 +2528,17 @@ impl DaemonState {
                 contacts: state.contacts.read().await.clone(),
             },
             IpcRequest::SyncContacts { endpoint_id } => {
-                let target_id = match ensure_peer_capability(
-                    &state.store,
-                    endpoint_id,
-                    "calls",
-                    |c| c.calls || c.sms,
-                ) {
-                    Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
-                };
+                let target_id =
+                    match ensure_peer_capability(&state.store, endpoint_id, "calls", |c| {
+                        c.calls || c.sms
+                    }) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            return IpcResponse::Error {
+                                message: e.to_string(),
+                            };
+                        }
+                    };
                 if !state.has_live_link(&target_id).await {
                     return IpcResponse::Error {
                         message: "peer is offline".into(),
@@ -2429,41 +2549,54 @@ impl DaemonState {
                     message: "requested contact sync".into(),
                 }
             }
-            IpcRequest::ListSmsThreads { endpoint_id, refresh } => {
+            IpcRequest::ListSmsThreads {
+                endpoint_id,
+                refresh,
+            } => {
                 let cached_empty = state.sms_threads.read().await.is_empty();
                 let want_refresh = refresh.unwrap_or(cached_empty);
-                if want_refresh {
-                    if let Ok(target_id) = ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
-                        if state.has_live_link(&target_id).await {
-                            let (tx, rx) = oneshot::channel();
-                            state.pending_sms_threads.lock().await.push(tx);
-                            state.request_sms_threads(&target_id, 40).await;
-                            if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
-                                return IpcResponse::SmsThreads { threads: fresh };
-                            }
-                        }
+                if want_refresh
+                    && let Ok(target_id) =
+                        ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms)
+                    && state.has_live_link(&target_id).await
+                {
+                    let (tx, rx) = oneshot::channel();
+                    state.pending_sms_threads.lock().await.push(tx);
+                    state.request_sms_threads(&target_id, 40).await;
+                    if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
+                        return IpcResponse::SmsThreads { threads: fresh };
                     }
                 }
                 IpcResponse::SmsThreads {
                     threads: state.sms_threads.read().await.clone(),
                 }
             }
-            IpcRequest::ListSmsMessages { endpoint_id, thread_id, refresh } => {
+            IpcRequest::ListSmsMessages {
+                endpoint_id,
+                thread_id,
+                refresh,
+            } => {
                 let has_cached = state.sms_messages.read().await.contains_key(&thread_id);
                 let want_refresh = refresh.unwrap_or(!has_cached);
-                if want_refresh {
-                    if let Ok(target_id) = ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
-                        if state.has_live_link(&target_id).await {
-                            let (tx, rx) = oneshot::channel();
-                            state.pending_sms_messages.lock().await.entry(thread_id).or_default().push(tx);
-                            state.request_sms_messages(&target_id, thread_id, 50).await;
-                            if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
-                                return IpcResponse::SmsMessages {
-                                    thread_id,
-                                    messages: fresh,
-                                };
-                            }
-                        }
+                if want_refresh
+                    && let Ok(target_id) =
+                        ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms)
+                    && state.has_live_link(&target_id).await
+                {
+                    let (tx, rx) = oneshot::channel();
+                    state
+                        .pending_sms_messages
+                        .lock()
+                        .await
+                        .entry(thread_id)
+                        .or_default()
+                        .push(tx);
+                    state.request_sms_messages(&target_id, thread_id, 50).await;
+                    if let Ok(Ok(fresh)) = tokio::time::timeout(Duration::from_secs(4), rx).await {
+                        return IpcResponse::SmsMessages {
+                            thread_id,
+                            messages: fresh,
+                        };
                     }
                 }
                 let messages = state
@@ -2473,9 +2606,16 @@ impl DaemonState {
                     .get(&thread_id)
                     .cloned()
                     .unwrap_or_default();
-                IpcResponse::SmsMessages { thread_id, messages }
+                IpcResponse::SmsMessages {
+                    thread_id,
+                    messages,
+                }
             }
-            IpcRequest::SendSms { endpoint_id, address, body } => {
+            IpcRequest::SendSms {
+                endpoint_id,
+                address,
+                body,
+            } => {
                 let clean_addr = match sanitize_dial_number(&address) {
                     Ok(a) => a,
                     Err(e) => return IpcResponse::Error { message: e.into() },
@@ -2485,13 +2625,22 @@ impl DaemonState {
                         message: "SMS body must be 1..=2000 bytes".into(),
                     };
                 }
-                let target_id = match ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
-                    Ok(id) => id,
-                    Err(e) => return IpcResponse::Error { message: e.to_string() },
-                };
+                let target_id =
+                    match ensure_peer_capability(&state.store, endpoint_id, "sms", |c| c.sms) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            return IpcResponse::Error {
+                                message: e.to_string(),
+                            };
+                        }
+                    };
                 let request_id = format!("sms-{}", now_unix_ms());
                 let (tx, rx) = oneshot::channel();
-                state.pending_sms_send.lock().await.insert(request_id.clone(), tx);
+                state
+                    .pending_sms_send
+                    .lock()
+                    .await
+                    .insert(request_id.clone(), tx);
                 let id = state.next_msg_id.fetch_add(1, Ordering::Relaxed);
                 let env = Envelope {
                     version: PROTOCOL_VERSION,
@@ -2505,7 +2654,9 @@ impl DaemonState {
                 };
                 if let Err(e) = state.send_to_live_peer(&target_id, &env).await {
                     state.pending_sms_send.lock().await.remove(&request_id);
-                    return IpcResponse::Error { message: e.to_string() };
+                    return IpcResponse::Error {
+                        message: e.to_string(),
+                    };
                 }
                 match tokio::time::timeout(Duration::from_secs(8), rx).await {
                     Ok(Ok(Ok(()))) => {
@@ -2525,21 +2676,29 @@ impl DaemonState {
                 let (checks, summary) = run_doctor(state).await;
                 IpcResponse::Doctor { checks, summary }
             }
-            IpcRequest::MountPhone => {
-                match crate::sync_service::mount_phone(state.clone()).await {
-                    Ok(()) => IpcResponse::Ok { message: "phone mounted".into() },
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
-                }
-            }
+            IpcRequest::MountPhone => match crate::sync_service::mount_phone(state.clone()).await {
+                Ok(()) => IpcResponse::Ok {
+                    message: "phone mounted".into(),
+                },
+                Err(e) => IpcResponse::Error {
+                    message: e.to_string(),
+                },
+            },
             IpcRequest::UnmountPhone => {
                 match crate::sync_service::unmount_phone(state.clone()).await {
-                    Ok(()) => IpcResponse::Ok { message: "phone unmounted".into() },
-                    Err(e) => IpcResponse::Error { message: e.to_string() },
+                    Ok(()) => IpcResponse::Ok {
+                        message: "phone unmounted".into(),
+                    },
+                    Err(e) => IpcResponse::Error {
+                        message: e.to_string(),
+                    },
                 }
             }
             IpcRequest::SyncNow => {
                 state.sync_notify.notify_one();
-                IpcResponse::Ok { message: "sync triggered".into() }
+                IpcResponse::Ok {
+                    message: "sync triggered".into(),
+                }
             }
             IpcRequest::SyncStatus => {
                 let status = state.sync_status.read().await.clone();
@@ -2586,11 +2745,7 @@ fn resolve_target_peer(store: &DeviceStore, explicit: Option<String>) -> Result<
     if let Some(id_str) = explicit {
         return Ok(id_str.parse::<EndpointId>()?);
     }
-    let active: Vec<_> = store
-        .list()?
-        .into_iter()
-        .filter(|d| !d.revoked)
-        .collect();
+    let active: Vec<_> = store.list()?.into_iter().filter(|d| !d.revoked).collect();
     match active.len() {
         0 => anyhow::bail!("no paired devices"),
         1 => Ok(active[0].parsed_endpoint_id()?),

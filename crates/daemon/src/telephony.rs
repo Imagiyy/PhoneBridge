@@ -141,8 +141,13 @@ impl TelephonyManager {
                 .apply_reject_sco(g, target == CallAudioTargetChoice::Phone)
                 .await;
         }
-        let proxy =
-            Proxy::new(&self.inner.dbus, TELEPHONY_SERVICE, path.as_str(), CALL_IFACE).await?;
+        let proxy = Proxy::new(
+            &self.inner.dbus,
+            TELEPHONY_SERVICE,
+            path.as_str(),
+            CALL_IFACE,
+        )
+        .await?;
         let _: () = proxy
             .call("Answer", &())
             .await
@@ -164,8 +169,13 @@ impl TelephonyManager {
             .or_else(|| snap.calls.first().map(|c| c.call_path.clone()));
 
         if let Some(path) = target_call {
-            let proxy =
-                Proxy::new(&self.inner.dbus, TELEPHONY_SERVICE, path.as_str(), CALL_IFACE).await?;
+            let proxy = Proxy::new(
+                &self.inner.dbus,
+                TELEPHONY_SERVICE,
+                path.as_str(),
+                CALL_IFACE,
+            )
+            .await?;
             let _: () = proxy
                 .call("Hangup", &())
                 .await
@@ -213,17 +223,17 @@ impl TelephonyManager {
         if let Some(gw_path) = gw {
             let reject = target == CallAudioTargetChoice::Phone;
             self.inner.apply_reject_sco(&gw_path, reject).await?;
-            if !reject && has_active_call {
-                if let Ok(tproxy) = Proxy::new(
+            if !reject
+                && has_active_call
+                && let Ok(tproxy) = Proxy::new(
                     &self.inner.dbus,
                     TELEPHONY_SERVICE,
                     gw_path.as_str(),
                     TRANSPORT_IFACE,
                 )
                 .await
-                {
-                    let _ = tproxy.call::<_, _, ()>("Activate", &()).await;
-                }
+            {
+                let _ = tproxy.call::<_, _, ()>("Activate", &()).await;
             }
             info!(gateway = %gw_path, ?target, "updated HFP RejectSCO routing");
         }
@@ -338,24 +348,27 @@ impl InnerTelephony {
 
         for (obj_path, ifaces) in sorted_paths {
             let p_str = obj_path.as_str().to_string();
-            if let Some(ag_props) = ifaces.get(AG_IFACE) {
-                if gateway_path.is_none() {
-                    gateway_path = Some(p_str.clone());
-                    bluetooth_address = owned_str(ag_props.get("Address"));
-                    if let Some(t_props) = ifaces.get(TRANSPORT_IFACE) {
-                        sco_state = owned_str(t_props.get("State"));
-                        reject_sco = owned_bool(t_props.get("RejectSCO"));
-                    }
+            if let Some(ag_props) = ifaces.get(AG_IFACE)
+                && gateway_path.is_none()
+            {
+                gateway_path = Some(p_str.clone());
+                bluetooth_address = owned_str(ag_props.get("Address"));
+                if let Some(t_props) = ifaces.get(TRANSPORT_IFACE) {
+                    sco_state = owned_str(t_props.get("State"));
+                    reject_sco = owned_bool(t_props.get("RejectSCO"));
                 }
             }
             if let Some(call_props) = ifaces.get(CALL_IFACE) {
                 let line = owned_str(call_props.get("LineIdentification")).unwrap_or_default();
                 let incoming_line = owned_str(call_props.get("IncomingLine")).unwrap_or_default();
                 let ag_name = owned_str(call_props.get("Name")).unwrap_or_default();
-                let state =
-                    owned_str(call_props.get("State")).unwrap_or_else(|| "unknown".into());
-                let phone_number = if !line.is_empty() { line } else { incoming_line };
-                let contact_name = resolve_contact_name(&contacts, &phone_number).or_else(|| {
+                let state = owned_str(call_props.get("State")).unwrap_or_else(|| "unknown".into());
+                let phone_number = if !line.is_empty() {
+                    line
+                } else {
+                    incoming_line
+                };
+                let contact_name = resolve_contact_name(&contacts, &phone_number).or({
                     if !ag_name.is_empty() {
                         Some(ag_name)
                     } else {
@@ -379,14 +392,14 @@ impl InnerTelephony {
 
         let audio_target = *self.audio_target.lock().await;
         let want_reject = audio_target == CallAudioTargetChoice::Phone;
-        if let Some(ref gw_path) = gateway_path {
-            if reject_sco != Some(want_reject) {
-                if let Err(err) = self.apply_reject_sco(gw_path, want_reject).await {
-                    warn!(gateway = %gw_path, ?audio_target, "failed syncing HFP RejectSCO: {err}");
-                } else {
-                    reject_sco = Some(want_reject);
-                    info!(gateway = %gw_path, ?audio_target, "synced HFP RejectSCO routing on gateway");
-                }
+        if let Some(ref gw_path) = gateway_path
+            && reject_sco != Some(want_reject)
+        {
+            if let Err(err) = self.apply_reject_sco(gw_path, want_reject).await {
+                warn!(gateway = %gw_path, ?audio_target, "failed syncing HFP RejectSCO: {err}");
+            } else {
+                reject_sco = Some(want_reject);
+                info!(gateway = %gw_path, ?audio_target, "synced HFP RejectSCO routing on gateway");
             }
         }
 
@@ -456,16 +469,14 @@ impl InnerTelephony {
         let mut had_call = self.had_any_call.lock().await;
         if any_call_now && !*had_call {
             *had_call = true;
-            if let Some(media) = mpris::get_desktop_media(&self.dbus).await {
-                if media.playing {
-                    if mpris::control_desktop_media(&self.dbus, "pause")
-                        .await
-                        .unwrap_or(false)
-                    {
-                        *self.media_paused_by_call.lock().await = true;
-                        info!("paused desktop media playback for active call");
-                    }
-                }
+            if let Some(media) = mpris::get_desktop_media(&self.dbus).await
+                && media.playing
+                && mpris::control_desktop_media(&self.dbus, "pause")
+                    .await
+                    .unwrap_or(false)
+            {
+                *self.media_paused_by_call.lock().await = true;
+                info!("paused desktop media playback for active call");
             }
             let _ = self.ev_tx.send(TelephonyEvent::CallStartedPausePhoneMedia);
         } else if !any_call_now && *had_call {
@@ -499,4 +510,3 @@ fn owned_str(v: Option<&OwnedVariant>) -> Option<String> {
 fn owned_bool(v: Option<&OwnedVariant>) -> Option<bool> {
     v.and_then(|val| bool::try_from(val.clone()).ok())
 }
-

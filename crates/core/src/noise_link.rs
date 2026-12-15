@@ -552,7 +552,10 @@ mod tests {
             .await
             .unwrap();
         let rx_ping = server.recv_envelope().await.unwrap();
-        assert!(matches!(rx_ping.body, Some(Body::Ping(Ping { timestamp_ms: 42 }))));
+        assert!(matches!(
+            rx_ping.body,
+            Some(Body::Ping(Ping { timestamp_ms: 42 }))
+        ));
 
         server
             .send_envelope(&Envelope {
@@ -625,4 +628,3 @@ mod tests {
         let _ = client_task.await;
     }
 }
-

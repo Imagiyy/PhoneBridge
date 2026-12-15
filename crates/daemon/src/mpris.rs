@@ -31,7 +31,8 @@ pub async fn get_desktop_media(conn: &Connection) -> Option<MediaSummary> {
     let mut fallback: Option<MediaSummary> = None;
 
     for bus_name in names {
-        let Ok(player) = Proxy::new(conn, bus_name.as_str(), PLAYER_PATH, PLAYER_IFACE).await else {
+        let Ok(player) = Proxy::new(conn, bus_name.as_str(), PLAYER_PATH, PLAYER_IFACE).await
+        else {
             continue;
         };
         let status: String = player
@@ -108,8 +109,7 @@ pub async fn control_desktop_media(conn: &Connection, action: &str) -> Result<bo
 }
 
 fn meta_string(meta: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
-    meta.get(key)
-        .and_then(|v| String::try_from(v.clone()).ok())
+    meta.get(key).and_then(|v| String::try_from(v.clone()).ok())
 }
 
 fn meta_artists(meta: &HashMap<String, OwnedVariant>) -> Option<String> {
@@ -125,4 +125,3 @@ fn meta_i64(meta: &HashMap<String, OwnedVariant>, key: &str) -> Option<i64> {
         .ok()
         .or_else(|| u64::try_from(v.clone()).ok().map(|u| u as i64))
 }
-

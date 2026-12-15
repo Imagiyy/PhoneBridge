@@ -26,6 +26,8 @@ struct Cli {
     command: Commands,
 }
 
+// `Commands::Commands` is the `phonectl commands` subcommand; renaming it would change the CLI.
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Show daemon status and local endpoint ID
@@ -140,10 +142,10 @@ enum Commands {
 }
 
 fn default_socket_path() -> PathBuf {
-    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
-        if !rt.is_empty() {
-            return PathBuf::from(rt).join("phonebridge/phoned.sock");
-        }
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR")
+        && !rt.is_empty()
+    {
+        return PathBuf::from(rt).join("phonebridge/phoned.sock");
     }
     PathBuf::from("/tmp/phonebridge-phoned.sock")
 }
@@ -201,19 +203,16 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                     let status = if d.revoked {
                         "revoked".into()
                     } else if d.connected {
-                        format!("connected ({})", d.link_kind.as_deref().unwrap_or("unknown"))
+                        format!(
+                            "connected ({})",
+                            d.link_kind.as_deref().unwrap_or("unknown")
+                        )
                     } else {
                         "offline".into()
                     };
                     let batt = d
                         .battery
-                        .map(|b| {
-                            format!(
-                                " batt={}%{}",
-                                b.level,
-                                if b.charging { "+" } else { "" }
-                            )
-                        })
+                        .map(|b| format!(" batt={}%{}", b.level, if b.charging { "+" } else { "" }))
                         .unwrap_or_default();
                     println!(
                         "{}  {:?}  {}  [{}]{}",
@@ -237,7 +236,12 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                 for t in transfers {
                     println!(
                         "{}  {}  {}  {}/{}  [{}]",
-                        t.transfer_id, t.direction, t.file_name, t.bytes_done, t.total_bytes, t.state
+                        t.transfer_id,
+                        t.direction,
+                        t.file_name,
+                        t.bytes_done,
+                        t.total_bytes,
+                        t.state
                     );
                 }
             }
@@ -300,13 +304,18 @@ fn render_human(resp: IpcResponse) -> Result<()> {
             } else {
                 for c in snapshot.calls {
                     let who = c.contact_name.unwrap_or_else(|| c.phone_number.clone());
-                    println!("call:     {} [{}] ({}) {}", who, c.state, c.phone_number, c.call_path);
+                    println!(
+                        "call:     {} [{}] ({}) {}",
+                        who, c.state, c.phone_number, c.call_path
+                    );
                 }
             }
         }
         IpcResponse::Contacts { contacts } => {
             if contacts.is_empty() {
-                println!("No synced contacts yet (enable calls/sms and run `phonectl contacts --sync`).");
+                println!(
+                    "No synced contacts yet (enable calls/sms and run `phonectl contacts --sync`)."
+                );
             } else {
                 for c in contacts {
                     println!("{}  <{}>", c.display_name, c.phone_number);
@@ -330,10 +339,17 @@ fn render_human(resp: IpcResponse) -> Result<()> {
                 }
             }
         }
-        IpcResponse::SmsMessages { thread_id, messages } => {
+        IpcResponse::SmsMessages {
+            thread_id,
+            messages,
+        } => {
             println!("Thread #{thread_id} ({} message(s)):", messages.len());
             for m in messages {
-                let dir = if m.outgoing { "You" } else { m.address.as_str() };
+                let dir = if m.outgoing {
+                    "You"
+                } else {
+                    m.address.as_str()
+                };
                 println!("  [{dir}] {}", m.body);
             }
         }
