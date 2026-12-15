@@ -73,6 +73,7 @@ data class BridgeUiState(
     val recentNotifications: List<SyncedNotifSummary> = emptyList(),
     val remoteCommands: List<RemoteCommandSpecInfo> = emptyList(),
     val lastCommandFeedback: String = "",
+    val notifListenerBound: Boolean = false,
     val batteryLevel: Int = -1,
     val batteryCharging: Boolean = false,
     val findPhoneRinging: Boolean = false,
@@ -322,33 +323,53 @@ class PhoneBridgeService : Service() {
                 recentNotifications = (listOf(summary) + prev).take(15),
             )
             val core = coreInstance ?: return
-            // Forward each distinct notification exactly once. Re-syncs of the
-            // whole shade (listener connect, service start, peer connect) must
-            // not re-notify the PC with everything already mirrored.
-            if (context != null) {
-                val dedupKey = "$notifId|$postedAtMs|${title.hashCode()}|${text.hashCode()}"
-                if (!markForwarded(context, dedupKey)) return
+            // Forward each distinct notification once per successful delivery.
+            // Never mark as forwarded when no peer with notifications enabled is connected,
+            // otherwise startup/offline syncs would drop notifications permanently.
+            val dedupKey = if (context != null) {
+                "$notifId|$postedAtMs|${title.hashCode()}|${text.hashCode()}"
+            } else {
+                null
             }
+            if (context != null && dedupKey != null && isForwarded(context, dedupKey)) return
             CoroutineScope(Dispatchers.IO).launch {
-                core.postNotification(notifId, appName, title, text, postedAtMs, canReply, isOngoing)
+                val delivered = core.postNotification(
+                    notifId,
+                    appName,
+                    title,
+                    text,
+                    postedAtMs,
+                    canReply,
+                    isOngoing,
+                )
+                if (delivered && context != null && dedupKey != null) {
+                    markForwarded(context, dedupKey)
+                }
             }
         }
 
         private val forwardedLock = Any()
 
-        /** Returns true if [key] was newly recorded, false if already forwarded. */
-        private fun markForwarded(context: Context, key: String): Boolean {
+        private fun isForwarded(context: Context, key: String): Boolean {
+            synchronized(forwardedLock) {
+                val prefs = context.getSharedPreferences("forwarded_notifs", Context.MODE_PRIVATE)
+                val set = prefs.getStringSet("keys", emptySet()) ?: emptySet()
+                return key in set
+            }
+        }
+
+        /** Records [key] as forwarded so subsequent re-syncs do not re-popup it. */
+        private fun markForwarded(context: Context, key: String) {
             synchronized(forwardedLock) {
                 val prefs = context.getSharedPreferences("forwarded_notifs", Context.MODE_PRIVATE)
                 val set = (prefs.getStringSet("keys", emptySet()) ?: emptySet()).toMutableSet()
-                if (key in set) return false
+                if (key in set) return
                 set.add(key)
                 if (set.size > 300) {
                     set.clear()
                     set.add(key)
                 }
                 prefs.edit().putStringSet("keys", set).apply()
-                return true
             }
         }
 
@@ -454,6 +475,7 @@ class PhoneBridgeService : Service() {
                 transfers = core.listTransfers(),
                 desktopMedia = core.desktopMedia(),
                 remoteCommands = core.listRemoteCommands(),
+                notifListenerBound = PhoneBridgeNotificationListener.isConnected(),
             )
         }
 
@@ -621,6 +643,11 @@ class PhoneBridgeService : Service() {
                             if (st.peers.any { !it.revoked && it.connected && it.capabilities.filesystemMount }) {
                                 scanCameraManifestNow(applicationContext)
                             }
+                        } else if (hasPeer && !PhoneBridgeNotificationListener.isConnected() &&
+                            PhoneBridgeNotificationListener.isEnabled(applicationContext) &&
+                            tick % 60 == 0
+                        ) {
+                            PhoneBridgeNotificationListener.rebind(applicationContext)
                         }
                         hadConnectedPeer = hasPeer
                         if (st.batteryLevel >= 0) {

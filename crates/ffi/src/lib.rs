@@ -1457,7 +1457,7 @@ impl NodeInner {
         Ok(fresh)
     }
 
-    async fn broadcast_if(&self, pred: impl Fn(&Capabilities) -> bool, body: Body) {
+    async fn broadcast_if(&self, pred: impl Fn(&Capabilities) -> bool, body: Body) -> usize {
         let links: Vec<Arc<dyn Link>> = self
             .peers
             .read()
@@ -1473,6 +1473,7 @@ impl NodeInner {
             .map(|(_, p)| p.link.clone())
             .collect();
 
+        let mut sent = 0usize;
         for link in links {
             let id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
             let env = Envelope {
@@ -1481,8 +1482,11 @@ impl NodeInner {
                 reply_to: 0,
                 body: Some(body.clone()),
             };
-            let _ = link.send_envelope(&env).await;
+            if link.send_envelope(&env).await.is_ok() {
+                sent += 1;
+            }
         }
+        sent
     }
 
     async fn ping_with_recovery(
@@ -1786,11 +1790,11 @@ impl PhoneBridgeCore {
         posted_at_ms: i64,
         can_reply: bool,
         is_ongoing: bool,
-    ) {
+    ) -> bool {
         let Ok(inner) = self.require_inner() else {
-            return;
+            return false;
         };
-        self.rt.block_on(inner.broadcast_if(
+        let sent = self.rt.block_on(inner.broadcast_if(
             |c| c.notifications,
             Body::NotificationPost(NotificationPost {
                 notif_id,
@@ -1802,6 +1806,7 @@ impl PhoneBridgeCore {
                 is_ongoing,
             }),
         ));
+        sent > 0
     }
 
     pub fn dismiss_notification(&self, notif_id: String) {

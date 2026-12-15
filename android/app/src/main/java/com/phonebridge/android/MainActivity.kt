@@ -213,14 +213,7 @@ fun PhoneBridgeApp(
                 mediaPermGranted = hasMediaPermission(context)
                 btPermGranted = RfcommTransport.hasConnectPermission(context)
                 if (listenerOn) {
-                    runCatching {
-                        NotificationListenerService.requestRebind(
-                            ComponentName(context, PhoneBridgeNotificationListener::class.java),
-                        )
-                    }
-                    // No syncNow() here: opening the app must not re-mirror the
-                    // whole shade. New notifications arrive via the listener;
-                    // already-forwarded ones are deduped in postNotification.
+                    PhoneBridgeNotificationListener.rebind(context)
                 }
                 PhoneBridgeService.refreshState()
             } else if (event == Lifecycle.Event.ON_PAUSE) {
@@ -515,7 +508,12 @@ fun PhoneBridgeApp(
                         }
                     },
                     onOpenNotifListener = {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        if (notifEnabled && !state.notifListenerBound) {
+                            PhoneBridgeNotificationListener.rebind(context, forceToggle = true)
+                            feedback = "Rebinding notification listener (ensure Autostart is enabled on Xiaomi)"
+                        } else {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
                     },
                     onSyncClipboard = {
                         feedback = if (PhoneBridgeService.syncClipboardNow(context)) {
@@ -1118,8 +1116,16 @@ private fun OverviewTab(
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)
                 PermissionRow(
                     title = "Notification listener",
-                    subtitle = if (notifListenerEnabled) "Active · mirroring alerts & phone media" else "Needed for notification & media sync",
-                    actionLabel = if (notifListenerEnabled) "Active" else "Enable",
+                    subtitle = when {
+                        notifListenerEnabled && state.notifListenerBound -> "Active · mirroring alerts & phone media"
+                        notifListenerEnabled -> "Enabled, not bound by system · tap Rebind (allow Autostart)"
+                        else -> "Needed for notification & media sync"
+                    },
+                    actionLabel = when {
+                        notifListenerEnabled && state.notifListenerBound -> "Active"
+                        notifListenerEnabled -> "Rebind"
+                        else -> "Enable"
+                    },
                     onAction = onOpenNotifListener,
                 )
                 HorizontalDivider(color = BridgePalette.CardBorder, thickness = 1.dp)

@@ -865,7 +865,7 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_ping_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_post_notification(`ptr`: Long,`notifId`: RustBuffer.ByValue,`appName`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`postedAtMs`: Long,`canReply`: Byte,`isOngoing`: Byte,uniffi_out_err: Pointer, 
-    ): Unit
+    ): Byte
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_release_all_input(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_report_battery(`ptr`: Long,`level`: Int,`charging`: Byte,uniffi_out_err: Pointer, 
@@ -1076,7 +1076,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_ping_peer() and 0xFFFF) != 54536) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification() and 0xFFFF) != 39221) {
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_post_notification() and 0xFFFF) != 18633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_release_all_input() and 0xFFFF) != 20448) {
@@ -1657,7 +1657,7 @@ public interface PhoneBridgeCoreInterface {
     
     fun `pingPeer`(`endpointId`: kotlin.String?): PingResult
     
-    fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean)
+    fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean): kotlin.Boolean
     
     fun `releaseAllInput`(`endpointId`: kotlin.String?)
     
@@ -2008,8 +2008,8 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     }
     
 
-    override fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean)
-        = 
+    override fun `postNotification`(`notifId`: kotlin.String, `appName`: kotlin.String, `title`: kotlin.String, `text`: kotlin.String, `postedAtMs`: kotlin.Long, `canReply`: kotlin.Boolean, `isOngoing`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_post_notification(
@@ -2024,7 +2024,8 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
         FfiConverterBoolean.lower(`isOngoing`),_status)
 }
     }
-    
+    )
+    }
     
 
     override fun `releaseAllInput`(`endpointId`: kotlin.String?)

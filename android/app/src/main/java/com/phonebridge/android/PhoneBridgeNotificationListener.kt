@@ -47,11 +47,35 @@ class PhoneBridgeNotificationListener : NotificationListenerService() {
             return flat.split(':').any { it.equals(self, ignoreCase = true) }
         }
 
-        fun rebind(context: Context) {
+        fun isConnected(): Boolean = instance != null
+
+        @Volatile
+        private var lastToggleRebindMs: Long = 0L
+
+        fun rebind(context: Context, forceToggle: Boolean = false) {
+            if (!isEnabled(context)) return
+            val cn = ComponentName(context, PhoneBridgeNotificationListener::class.java)
             runCatching {
-                NotificationListenerService.requestRebind(
-                    ComponentName(context, PhoneBridgeNotificationListener::class.java),
-                )
+                NotificationListenerService.requestRebind(cn)
+            }
+            if (isConnected()) return
+            val now = System.currentTimeMillis()
+            if (forceToggle || now - lastToggleRebindMs >= 30_000L) {
+                lastToggleRebindMs = now
+                runCatching {
+                    val pm = context.packageManager
+                    pm.setComponentEnabledSetting(
+                        cn,
+                        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        android.content.pm.PackageManager.DONT_KILL_APP,
+                    )
+                    pm.setComponentEnabledSetting(
+                        cn,
+                        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        android.content.pm.PackageManager.DONT_KILL_APP,
+                    )
+                    NotificationListenerService.requestRebind(cn)
+                }
             }
         }
 
