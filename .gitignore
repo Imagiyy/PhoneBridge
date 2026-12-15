@@ -24,3 +24,6 @@ android/app/src/main/jniLibs/
 .DS_Store
 __pycache__/
 *.pyc
+
+# Editor
+.vscode/
