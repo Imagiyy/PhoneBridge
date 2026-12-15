@@ -1,18 +1,12 @@
 //! SQLite persistence for paired devices, capability flags, and revocation.
 
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    sync::Mutex,
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Mutex};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use iroh::EndpointId;
 use phonebridge_core::{
-    Capabilities, PairedDevice, PeerTrustStore,
-    ipc::CallAudioTargetChoice,
+    Capabilities, PairedDevice, PeerTrustStore, ipc::CallAudioTargetChoice,
     pairing::StoredDeviceKind,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -29,8 +23,8 @@ impl DeviceStore {
         fs::set_permissions(state_dir, fs::Permissions::from_mode(0o700))?;
 
         let db_path = state_dir.join("devices.db");
-        let conn = Connection::open(&db_path)
-            .with_context(|| format!("open {}", db_path.display()))?;
+        let conn =
+            Connection::open(&db_path).with_context(|| format!("open {}", db_path.display()))?;
         if db_path.exists() {
             fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))?;
         }
@@ -106,7 +100,9 @@ impl DeviceStore {
             "SELECT endpoint_id, name, kind, x25519_pub, paired_at_unix_ms, revoked, capabilities_json
              FROM devices WHERE endpoint_id = ?1",
         )?;
-        Ok(stmt.query_row(params![endpoint_id], row_to_device).optional()?)
+        Ok(stmt
+            .query_row(params![endpoint_id], row_to_device)
+            .optional()?)
     }
 
     /// Marks a paired device as revoked so every transport rejects it.
@@ -277,4 +273,3 @@ mod tests {
         );
     }
 }
-

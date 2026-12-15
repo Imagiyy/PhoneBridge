@@ -112,7 +112,10 @@ pub fn conflict_path(path: &str, loser_device: &str, loser_vector: &VersionVecto
     let short: String = loser_device.chars().take(8).collect();
     let sum: u64 = loser_vector.values().sum();
     let (stem, ext) = match path.rfind('.') {
-        Some(i) if i > 0 && !path[..i].contains('/') || (i > 0 && path[..i].rsplit('/').next().is_some_and(|s| !s.is_empty())) => {
+        Some(i)
+            if i > 0 && !path[..i].contains('/')
+                || (i > 0 && path[..i].rsplit('/').next().is_some_and(|s| !s.is_empty())) =>
+        {
             (&path[..i], Some(&path[i + 1..]))
         }
         _ => (path, None),
@@ -138,8 +141,20 @@ pub fn reconcile(
     // lives at a new path on the same side, unchanged on the other side.
     let mut renamed_from_local: Vec<String> = Vec::new();
     let mut renamed_from_remote: Vec<String> = Vec::new();
-    detect_renames(local, remote, Side::Local, &mut renamed_from_local, &mut actions);
-    detect_renames(remote, local, Side::Remote, &mut renamed_from_remote, &mut actions);
+    detect_renames(
+        local,
+        remote,
+        Side::Local,
+        &mut renamed_from_local,
+        &mut actions,
+    );
+    detect_renames(
+        remote,
+        local,
+        Side::Remote,
+        &mut renamed_from_remote,
+        &mut actions,
+    );
     let skip: std::collections::HashSet<&str> = renamed_from_local
         .iter()
         .chain(renamed_from_remote.iter())
@@ -234,10 +249,10 @@ fn detect_renames(
         }
         // `to` must be new on this side relative to the other side's knowledge:
         // absent (or tombstoned) on the other side.
-        if let Some(o) = other.get(to_path) {
-            if !o.tombstone {
-                continue;
-            }
+        if let Some(o) = other.get(to_path)
+            && !o.tombstone
+        {
+            continue;
         }
         // Find a tombstoned path on this side with the same hash, still live
         // and unchanged on the other side.
@@ -320,12 +335,18 @@ mod tests {
 
     #[test]
     fn vector_dominance_and_merge() {
-        let a: VersionVector = [("pc".into(), 2), ("phone".into(), 1)].into_iter().collect();
-        let b: VersionVector = [("pc".into(), 1), ("phone".into(), 1)].into_iter().collect();
+        let a: VersionVector = [("pc".into(), 2), ("phone".into(), 1)]
+            .into_iter()
+            .collect();
+        let b: VersionVector = [("pc".into(), 1), ("phone".into(), 1)]
+            .into_iter()
+            .collect();
         assert!(dominates(&a, &b));
         assert!(!dominates(&b, &a));
         assert!(!concurrent(&a, &b));
-        let c: VersionVector = [("pc".into(), 1), ("phone".into(), 3)].into_iter().collect();
+        let c: VersionVector = [("pc".into(), 1), ("phone".into(), 3)]
+            .into_iter()
+            .collect();
         assert!(concurrent(&a, &c));
         assert_eq!(merge_vectors(&a, &c)["phone"], 3);
         assert_eq!(merge_vectors(&a, &c)["pc"], 2);
@@ -350,14 +371,24 @@ mod tests {
         let l = map(vec![rec("a.txt", "h1", 100, &[("pc", 1)], false)]);
         assert_eq!(
             reconcile(&l, &map(vec![]), "pc", "phone"),
-            vec![Action::Push { path: "a.txt".into() }]
+            vec![Action::Push {
+                path: "a.txt".into()
+            }]
         );
         // Remote edit dominates -> Pull
         let l = map(vec![rec("a.txt", "h1", 100, &[("pc", 1)], false)]);
-        let r = map(vec![rec("a.txt", "h2", 200, &[("pc", 1), ("phone", 1)], false)]);
+        let r = map(vec![rec(
+            "a.txt",
+            "h2",
+            200,
+            &[("pc", 1), ("phone", 1)],
+            false,
+        )]);
         assert_eq!(
             reconcile(&l, &r, "pc", "phone"),
-            vec![Action::Pull { path: "a.txt".into() }]
+            vec![Action::Pull {
+                path: "a.txt".into()
+            }]
         );
         // Concurrent edits -> Conflict, newer wins
         let l = map(vec![rec("a.txt", "h1", 100, &[("pc", 2)], false)]);
@@ -373,14 +404,24 @@ mod tests {
         let r = map(vec![rec("a.txt", "h1", 100, &[("pc", 1)], false)]);
         assert_eq!(
             reconcile(&l, &r, "pc", "phone"),
-            vec![Action::DeleteRemote { path: "a.txt".into() }]
+            vec![Action::DeleteRemote {
+                path: "a.txt".into()
+            }]
         );
         // Delete-vs-edit -> resurrect via Pull
         let l = map(vec![rec("a.txt", "h1", 100, &[("pc", 2)], true)]);
-        let r = map(vec![rec("a.txt", "h2", 200, &[("pc", 1), ("phone", 1)], false)]);
+        let r = map(vec![rec(
+            "a.txt",
+            "h2",
+            200,
+            &[("pc", 1), ("phone", 1)],
+            false,
+        )]);
         assert_eq!(
             reconcile(&l, &r, "pc", "phone"),
-            vec![Action::Pull { path: "a.txt".into() }]
+            vec![Action::Pull {
+                path: "a.txt".into()
+            }]
         );
     }
 }

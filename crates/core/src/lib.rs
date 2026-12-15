@@ -17,11 +17,10 @@ pub use iroh_link::{IrohLink, IrohNode, PHONEBRIDGE_ALPN};
 pub use link::{Link, LinkError, LinkKind, PeerTrustStore};
 pub use noise_link::NoiseLink;
 pub use pairing::{
-    Capabilities, DeviceKind, PairedDevice, PairingOffer, PairingSession, QrPayload,
-    PAIRING_TOKEN_TTL_SECS,
+    Capabilities, DeviceKind, PAIRING_TOKEN_TTL_SECS, PairedDevice, PairingOffer, PairingSession,
+    QrPayload,
 };
 pub use proto::{
-    decode_envelope, encode_envelope, read_framed_envelope, write_framed_envelope, Envelope,
-    MAX_FRAME_BYTES, MAX_PAIRING_FRAME_BYTES, PROTOCOL_VERSION,
+    Envelope, MAX_FRAME_BYTES, MAX_PAIRING_FRAME_BYTES, PROTOCOL_VERSION, decode_envelope,
+    encode_envelope, read_framed_envelope, write_framed_envelope,
 };
-

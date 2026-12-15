@@ -173,8 +173,10 @@ mod tests {
             "window_minimize",
             "window_restore_minimized",
         ] {
-            assert!(ids.contains(&expected), "missing default command {expected}");
+            assert!(
+                ids.contains(&expected),
+                "missing default command {expected}"
+            );
         }
     }
 }
-

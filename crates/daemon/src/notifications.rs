@@ -193,7 +193,16 @@ impl NotificationBridge {
         let _: u32 = proxy
             .call(
                 "Notify",
-                &("PhoneBridge", 0u32, "phone", title, body, empty_actions, hints, 5000i32),
+                &(
+                    "PhoneBridge",
+                    0u32,
+                    "phone",
+                    title,
+                    body,
+                    empty_actions,
+                    hints,
+                    5000i32,
+                ),
             )
             .await?;
         Ok(())
@@ -320,10 +329,7 @@ impl NotificationBridge {
         Ok(())
     }
 
-    async fn listen_signals(
-        &self,
-        tx: mpsc::UnboundedSender<DesktopNotifEvent>,
-    ) -> Result<()> {
+    async fn listen_signals(&self, tx: mpsc::UnboundedSender<DesktopNotifEvent>) -> Result<()> {
         let proxy = self.proxy().await?;
         let mut stream = proxy.receive_all_signals().await?;
         while let Some(msg) = stream.next().await {
@@ -331,16 +337,15 @@ impl NotificationBridge {
             let member = header.member().map(|m| m.as_str()).unwrap_or("");
             match member {
                 "NotificationReplied" => {
-                    if let Ok((desktop_id, reply_text)) = msg.body().deserialize::<(u32, String)>() {
-                        if let Some((endpoint_id, notif_id)) =
+                    if let Ok((desktop_id, reply_text)) = msg.body().deserialize::<(u32, String)>()
+                        && let Some((endpoint_id, notif_id)) =
                             self.maps.lock().await.by_desktop.get(&desktop_id).cloned()
-                        {
-                            let _ = tx.send(DesktopNotifEvent::Replied {
-                                endpoint_id,
-                                notif_id,
-                                reply_text,
-                            });
-                        }
+                    {
+                        let _ = tx.send(DesktopNotifEvent::Replied {
+                            endpoint_id,
+                            notif_id,
+                            reply_text,
+                        });
                     }
                 }
                 "ActionInvoked" => {
@@ -353,20 +358,24 @@ impl NotificationBridge {
                             }
                             path
                         } {
-                            let _ = proxy.call::<_, _, ()>("CloseNotification", &(desktop_id,)).await;
+                            let _ = proxy
+                                .call::<_, _, ()>("CloseNotification", &(desktop_id,))
+                                .await;
                             if action == "answer" || action == "reject" {
-                                let _ = tx.send(DesktopNotifEvent::CallAction { call_path, action });
+                                let _ =
+                                    tx.send(DesktopNotifEvent::CallAction { call_path, action });
                             }
-                        } else if action == "dismiss" {
-                            if let Some((endpoint_id, notif_id)) =
+                        } else if action == "dismiss"
+                            && let Some((endpoint_id, notif_id)) =
                                 self.take_by_desktop(desktop_id).await
-                            {
-                                let _ = proxy.call::<_, _, ()>("CloseNotification", &(desktop_id,)).await;
-                                let _ = tx.send(DesktopNotifEvent::Dismissed {
-                                    endpoint_id,
-                                    notif_id,
-                                });
-                            }
+                        {
+                            let _ = proxy
+                                .call::<_, _, ()>("CloseNotification", &(desktop_id,))
+                                .await;
+                            let _ = tx.send(DesktopNotifEvent::Dismissed {
+                                endpoint_id,
+                                notif_id,
+                            });
                         }
                     }
                 }
@@ -412,4 +421,3 @@ impl NotificationBridge {
         removed
     }
 }
-

@@ -81,7 +81,11 @@ fn scan_into(
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             let blake3 = match known.get(&rel) {
-                Some(rec) if rec.size == meta.len() && rec.mtime_ms == mtime_ms && !rec.blake3.is_empty() => {
+                Some(rec)
+                    if rec.size == meta.len()
+                        && rec.mtime_ms == mtime_ms
+                        && !rec.blake3.is_empty() =>
+                {
                     rec.blake3.clone()
                 }
                 _ => hash_file(&path)?,
@@ -160,9 +164,9 @@ impl SyncDb {
     }
 
     pub fn records(&self) -> Result<HashMap<String, FileRecord>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT path, size, mtime_ms, blake3, vector_json, tombstone FROM entries",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, size, mtime_ms, blake3, vector_json, tombstone FROM entries")?;
         let rows = stmt.query_map([], |row| {
             let vector_json: String = row.get(4)?;
             let vector: VersionVector = serde_json::from_str(&vector_json).unwrap_or_default();
@@ -262,7 +266,9 @@ impl SyncDb {
                         tombstone: false,
                     })?;
                 }
-                Some(rec) if !rec.tombstone && rec.blake3 == entry.blake3 && rec.size == entry.size => {
+                Some(rec)
+                    if !rec.tombstone && rec.blake3 == entry.blake3 && rec.size == entry.size =>
+                {
                     if rec.mtime_ms != entry.mtime_ms {
                         let mut updated = rec.clone();
                         updated.mtime_ms = entry.mtime_ms;
@@ -322,7 +328,10 @@ mod tests {
         let db = SyncDb::open(&db_path, "pc").unwrap();
         db.observe_scan(&scan_dir(&root).unwrap()).unwrap();
         let recs = db.records().unwrap();
-        assert_eq!(recs["a.txt"].vector, VersionVector::from([("pc".to_string(), 1)]));
+        assert_eq!(
+            recs["a.txt"].vector,
+            VersionVector::from([("pc".to_string(), 1)])
+        );
         assert!(!recs["a.txt"].tombstone);
 
         // Unchanged rescan: no bump.

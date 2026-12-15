@@ -6,4 +6,3 @@ fn main() -> Result<(), Box<dyn Error>> {
     prost_build::Config::new().compile_fds(fds)?;
     Ok(())
 }
-

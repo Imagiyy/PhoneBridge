@@ -206,27 +206,63 @@ pub struct SmsMessageEntry {
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum IncomingEvent {
-    FindPhone { active: bool },
-    NotificationReply { notif_id: String, reply_text: String },
-    NotificationDismiss { notif_id: String },
-    FileReceived { file_name: String, saved_path: String },
-    MediaCommand { action: String },
-    DesktopMediaUpdated { media: DesktopMediaInfo },
-    ClipboardUpdated { mime_type: String, data: Vec<u8> },
-    RemoteCommandsUpdated { commands: Vec<RemoteCommandSpecInfo> },
-    RemoteCommandResult { command_id: String, ok: bool, message: String },
+    FindPhone {
+        active: bool,
+    },
+    NotificationReply {
+        notif_id: String,
+        reply_text: String,
+    },
+    NotificationDismiss {
+        notif_id: String,
+    },
+    FileReceived {
+        file_name: String,
+        saved_path: String,
+    },
+    MediaCommand {
+        action: String,
+    },
+    DesktopMediaUpdated {
+        media: DesktopMediaInfo,
+    },
+    ClipboardUpdated {
+        mime_type: String,
+        data: Vec<u8>,
+    },
+    RemoteCommandsUpdated {
+        commands: Vec<RemoteCommandSpecInfo>,
+    },
+    RemoteCommandResult {
+        command_id: String,
+        ok: bool,
+        message: String,
+    },
     ContactsRequested,
-    SmsThreadsRequested { limit: u32 },
-    SmsMessagesRequested { thread_id: i64, limit: u32 },
-    SmsSendRequested { request_id: String, address: String, body: String },
-    CallAudioTargetChanged { target: String },
+    SmsThreadsRequested {
+        limit: u32,
+    },
+    SmsMessagesRequested {
+        thread_id: i64,
+        limit: u32,
+    },
+    SmsSendRequested {
+        request_id: String,
+        address: String,
+        body: String,
+    },
+    CallAudioTargetChanged {
+        target: String,
+    },
     AudioRoutingUpdated {
         media_target: String,
         call_target: String,
         bluetooth_connected: bool,
         a2dp_connected: bool,
     },
-    CameraPullRequested { rel_path: String },
+    CameraPullRequested {
+        rel_path: String,
+    },
     SyncChanged,
 }
 
@@ -267,9 +303,8 @@ impl FilePeerStore {
 
     fn persist_locked(&self, map: &HashMap<String, PairedDevice>) -> Result<(), FfiError> {
         let list: Vec<&PairedDevice> = map.values().collect();
-        let json = serde_json::to_string_pretty(&list).map_err(|e| FfiError::Msg {
-            msg: e.to_string(),
-        })?;
+        let json = serde_json::to_string_pretty(&list)
+            .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
         fs::write(&self.path, json).map_err(|e| FfiError::Msg {
             msg: format!("write peers.json: {e}"),
         })?;
@@ -348,7 +383,8 @@ impl PeerTrustStore for FilePeerStore {
 
 /// Error returned to the laptop for filesystem requests while the phone has
 /// filesystem access switched off for it.
-const FS_DISABLED_ERROR: &str = "permission denied: filesystem access is disabled for this laptop in the PhoneBridge app";
+const FS_DISABLED_ERROR: &str =
+    "permission denied: filesystem access is disabled for this laptop in the PhoneBridge app";
 
 struct LivePeer {
     link: Arc<dyn Link>,
@@ -392,7 +428,11 @@ impl NodeInner {
 
     fn fs_read_range(&self, rel: &str, offset: u64, length: u64) -> FsReadResponse {
         use std::io::{Read, Seek, SeekFrom};
-        let fail = |e: String| FsReadResponse { data: vec![], eof: true, error: e };
+        let fail = |e: String| FsReadResponse {
+            data: vec![],
+            eof: true,
+            error: e,
+        };
         let path = match self.jail_path(rel) {
             Ok(p) => p,
             Err(e) => return fail(e),
@@ -418,20 +458,27 @@ impl NodeInner {
             }
         }
         buf.truncate(filled);
-        FsReadResponse { data: buf, eof: filled < want, error: String::new() }
+        FsReadResponse {
+            data: buf,
+            eof: filled < want,
+            error: String::new(),
+        }
     }
 
     fn fs_write_at(&self, rel: &str, offset: u64, data: &[u8]) -> FsWriteResponse {
         use std::io::{Seek, SeekFrom, Write};
-        let fail = |e: String| FsWriteResponse { ok: false, error: e };
+        let fail = |e: String| FsWriteResponse {
+            ok: false,
+            error: e,
+        };
         let path = match self.jail_path(rel) {
             Ok(p) => p,
             Err(e) => return fail(e),
         };
-        if let Some(parent) = path.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                return fail(e.to_string());
-            }
+        if let Some(parent) = path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            return fail(e.to_string());
         }
         let mut file = match fs::OpenOptions::new()
             .write(true)
@@ -446,15 +493,28 @@ impl NodeInner {
             return fail(e.to_string());
         }
         match file.write_all(data) {
-            Ok(()) => FsWriteResponse { ok: true, error: String::new() },
+            Ok(()) => FsWriteResponse {
+                ok: true,
+                error: String::new(),
+            },
             Err(e) => fail(e.to_string()),
         }
     }
 
-    fn fs_mutate(&self, kind: i32, rel: &str, target: &str, size: u64, mtime_ms: i64) -> FsMutateResponse {
+    fn fs_mutate(
+        &self,
+        kind: i32,
+        rel: &str,
+        target: &str,
+        size: u64,
+        mtime_ms: i64,
+    ) -> FsMutateResponse {
         // kind: 1=mkdir 2=unlink-to-trash 3=rename 4=rmdir(only if empty)
         //       5=truncate 6=create-file 7=set-times 8=sync-file
-        let ok = |error: String| FsMutateResponse { ok: error.is_empty(), error };
+        let ok = |error: String| FsMutateResponse {
+            ok: error.is_empty(),
+            error,
+        };
         let trash_move = |root: &Path, p: &Path| -> std::io::Result<()> {
             let trash = root.join(".phonebridge-trash");
             fs::create_dir_all(&trash)?;
@@ -501,15 +561,15 @@ impl NodeInner {
                 if !path.exists() {
                     return ok("not found".into());
                 }
-                if let Some(parent) = dest.parent() {
-                    if let Err(e) = fs::create_dir_all(parent) {
-                        return ok(e.to_string());
-                    }
+                if let Some(parent) = dest.parent()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    return ok(e.to_string());
                 }
-                if dest.is_file() {
-                    if let Err(e) = trash_move(&self.downloads_dir, &dest) {
-                        return ok(e.to_string());
-                    }
+                if dest.is_file()
+                    && let Err(e) = trash_move(&self.downloads_dir, &dest)
+                {
+                    return ok(e.to_string());
                 }
                 match fs::rename(&path, &dest) {
                     Ok(()) => ok(String::new()),
@@ -536,10 +596,10 @@ impl NodeInner {
                 }
             }
             6 => {
-                if let Some(parent) = path.parent() {
-                    if let Err(e) = fs::create_dir_all(parent) {
-                        return ok(e.to_string());
-                    }
+                if let Some(parent) = path.parent()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    return ok(e.to_string());
                 }
                 match fs::OpenOptions::new()
                     .write(true)
@@ -599,10 +659,14 @@ impl NodeInner {
     ) -> Result<String, String> {
         let transfer_id = format!("tx-{}", now_unix_ms());
         let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-        let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer_rel_async(transfer_id.clone(), file_path.clone(), rel_path.clone(), msg_id)
-                .await
-                .map_err(|e| e.to_string())?;
+        let (offer_env, expected_hash, total_bytes, safe_name) = build_file_offer_rel_async(
+            transfer_id.clone(),
+            file_path.clone(),
+            rel_path.clone(),
+            msg_id,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         self.transfers.write().await.insert(
             transfer_id.clone(),
             TransferStatus {
@@ -668,10 +732,10 @@ impl NodeInner {
                 acc.resume_offset,
                 &inner.next_msg_id,
                 move |done| {
-                    if let Ok(mut map) = transfers.try_write() {
-                        if let Some(st) = map.get_mut(&tid_prog) {
-                            st.bytes_done = done;
-                        }
+                    if let Ok(mut map) = transfers.try_write()
+                        && let Some(st) = map.get_mut(&tid_prog)
+                    {
+                        st.bytes_done = done;
                     }
                 },
             )
@@ -744,7 +808,7 @@ impl NodeInner {
                 match current_kind {
                     Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => continue,
                     Some(LinkKind::BluetoothRfcomm) => {
-                        if tick % 4 != 0 {
+                        if !tick.is_multiple_of(4) {
                             continue;
                         }
                     }
@@ -790,16 +854,21 @@ impl NodeInner {
         });
     }
 
-    async fn reader_loop(self: Arc<Self>, peer_id: EndpointId, generation: u64, link: Arc<dyn Link>) {
-        loop {
-            match link.recv_envelope().await {
-                Ok(env) => self.dispatch(&link, env).await,
-                Err(_) => break,
-            }
+    async fn reader_loop(
+        self: Arc<Self>,
+        peer_id: EndpointId,
+        generation: u64,
+        link: Arc<dyn Link>,
+    ) {
+        while let Ok(env) = link.recv_envelope().await {
+            self.dispatch(&link, env).await;
         }
         let peer_gone = {
             let mut guard = self.peers.write().await;
-            if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
+            if guard
+                .get(&peer_id)
+                .is_some_and(|p| p.generation == generation)
+            {
                 guard.remove(&peer_id);
                 true
             } else {
@@ -1074,13 +1143,23 @@ impl NodeInner {
                                         .unwrap_or(0),
                                 });
                             }
-                            FsListResponse { entries, error: String::new() }
+                            FsListResponse {
+                                entries,
+                                error: String::new(),
+                            }
                         }
-                        Err(e) => FsListResponse { entries: vec![], error: e.to_string() },
+                        Err(e) => FsListResponse {
+                            entries: vec![],
+                            error: e.to_string(),
+                        },
                     },
-                    Err(e) => FsListResponse { entries: vec![], error: e },
+                    Err(e) => FsListResponse {
+                        entries: vec![],
+                        error: e,
+                    },
                 };
-                self.fs_reply(link, env.id, Body::FsListResponse(resp)).await;
+                self.fs_reply(link, env.id, Body::FsListResponse(resp))
+                    .await;
             }
             Some(Body::FsStatRequest(r)) if dev.capabilities.filesystem_mount => {
                 let resp = match self.jail_path(&r.path) {
@@ -1120,23 +1199,30 @@ impl NodeInner {
                         error: e,
                     },
                 };
-                self.fs_reply(link, env.id, Body::FsStatResponse(resp)).await;
+                self.fs_reply(link, env.id, Body::FsStatResponse(resp))
+                    .await;
             }
             Some(Body::FsReadRequest(r)) if dev.capabilities.filesystem_mount => {
                 let resp = self.fs_read_range(&r.path, r.offset, r.length);
-                self.fs_reply(link, env.id, Body::FsReadResponse(resp)).await;
+                self.fs_reply(link, env.id, Body::FsReadResponse(resp))
+                    .await;
             }
             Some(Body::FsMutateRequest(r)) if dev.capabilities.filesystem_mount => {
                 let resp = self.fs_mutate(r.kind, &r.path, &r.target_path, r.size, r.mtime_ms);
-                self.fs_reply(link, env.id, Body::FsMutateResponse(resp)).await;
+                self.fs_reply(link, env.id, Body::FsMutateResponse(resp))
+                    .await;
             }
             Some(Body::FsWriteRequest(r)) if dev.capabilities.filesystem_mount => {
                 let resp = self.fs_write_at(&r.path, r.offset, &r.data);
-                self.fs_reply(link, env.id, Body::FsWriteResponse(resp)).await;
+                self.fs_reply(link, env.id, Body::FsWriteResponse(resp))
+                    .await;
             }
             Some(Body::FsManifestRequest(r)) if dev.capabilities.filesystem_mount => {
                 let entries = if r.root == FsRoot::Camera as i32 {
-                    self.camera_manifest.lock().expect("camera manifest lock").clone()
+                    self.camera_manifest
+                        .lock()
+                        .expect("camera manifest lock")
+                        .clone()
                 } else {
                     let known = {
                         let db = self.sync_db.lock().expect("sync db lock");
@@ -1170,56 +1256,95 @@ impl NodeInner {
                         Err(_) => Vec::new(),
                     }
                 };
-                let resp = FsManifest { root: r.root, entries, error: String::new() };
+                let resp = FsManifest {
+                    root: r.root,
+                    entries,
+                    error: String::new(),
+                };
                 self.fs_reply(link, env.id, Body::FsManifest(resp)).await;
             }
             Some(Body::FsPullRequest(r)) if dev.capabilities.filesystem_mount => {
                 if r.root == FsRoot::Camera as i32 {
-                    self.push_event(IncomingEvent::CameraPullRequested { rel_path: r.rel_path });
-                } else if let Ok(path) = self.jail_path(&r.rel_path) {
-                    if path.is_file() {
-                        let me = self.clone();
-                        let link2 = link.clone();
-                        let rel = if r.save_as.is_empty() {
-                            r.rel_path.clone()
-                        } else {
-                            r.save_as.clone()
-                        };
-                        tokio::spawn(async move {
-                            let _ = me.push_file(&link2, path, rel).await;
-                        });
-                    }
+                    self.push_event(IncomingEvent::CameraPullRequested {
+                        rel_path: r.rel_path,
+                    });
+                } else if let Ok(path) = self.jail_path(&r.rel_path)
+                    && path.is_file()
+                {
+                    let me = self.clone();
+                    let link2 = link.clone();
+                    let rel = if r.save_as.is_empty() {
+                        r.rel_path.clone()
+                    } else {
+                        r.save_as.clone()
+                    };
+                    tokio::spawn(async move {
+                        let _ = me.push_file(&link2, path, rel).await;
+                    });
                 }
             }
             // Filesystem access is switched off for this peer on the phone: answer at once
             // with a clear error instead of leaving the laptop to time out.
             Some(Body::FsListRequest(_)) => {
                 let error = FS_DISABLED_ERROR.to_string();
-                self.fs_reply(link, env.id, Body::FsListResponse(FsListResponse { error, ..Default::default() }))
-                    .await;
+                self.fs_reply(
+                    link,
+                    env.id,
+                    Body::FsListResponse(FsListResponse {
+                        error,
+                        ..Default::default()
+                    }),
+                )
+                .await;
             }
             Some(Body::FsStatRequest(_)) => {
                 let error = FS_DISABLED_ERROR.to_string();
-                self.fs_reply(link, env.id, Body::FsStatResponse(FsStatResponse { error, ..Default::default() }))
-                    .await;
+                self.fs_reply(
+                    link,
+                    env.id,
+                    Body::FsStatResponse(FsStatResponse {
+                        error,
+                        ..Default::default()
+                    }),
+                )
+                .await;
             }
             Some(Body::FsReadRequest(_)) => {
                 let error = FS_DISABLED_ERROR.to_string();
-                self.fs_reply(link, env.id, Body::FsReadResponse(FsReadResponse { error, ..Default::default() }))
-                    .await;
+                self.fs_reply(
+                    link,
+                    env.id,
+                    Body::FsReadResponse(FsReadResponse {
+                        error,
+                        ..Default::default()
+                    }),
+                )
+                .await;
             }
             Some(Body::FsMutateRequest(_)) => {
                 let error = FS_DISABLED_ERROR.to_string();
-                self.fs_reply(link, env.id, Body::FsMutateResponse(FsMutateResponse { ok: false, error }))
-                    .await;
+                self.fs_reply(
+                    link,
+                    env.id,
+                    Body::FsMutateResponse(FsMutateResponse { ok: false, error }),
+                )
+                .await;
             }
             Some(Body::FsWriteRequest(_)) => {
                 let error = FS_DISABLED_ERROR.to_string();
-                self.fs_reply(link, env.id, Body::FsWriteResponse(FsWriteResponse { ok: false, error }))
-                    .await;
+                self.fs_reply(
+                    link,
+                    env.id,
+                    Body::FsWriteResponse(FsWriteResponse { ok: false, error }),
+                )
+                .await;
             }
             Some(Body::FsManifestRequest(r)) => {
-                let resp = FsManifest { root: r.root, entries: Vec::new(), error: FS_DISABLED_ERROR.to_string() };
+                let resp = FsManifest {
+                    root: r.root,
+                    entries: Vec::new(),
+                    error: FS_DISABLED_ERROR.to_string(),
+                };
                 self.fs_reply(link, env.id, Body::FsManifest(resp)).await;
             }
             _ => {}
@@ -1307,7 +1432,10 @@ impl NodeInner {
         }
     }
 
-    async fn get_or_connect(self: &Arc<Self>, peer_id: EndpointId) -> Result<Arc<dyn Link>, FfiError> {
+    async fn get_or_connect(
+        self: &Arc<Self>,
+        peer_id: EndpointId,
+    ) -> Result<Arc<dyn Link>, FfiError> {
         if let Some(existing) = self
             .peers
             .read()
@@ -1318,15 +1446,13 @@ impl NodeInner {
         {
             return Ok(existing);
         }
-        let fresh: Arc<dyn Link> = tokio::time::timeout(
-            Duration::from_secs(8),
-            self.node.connect_trusted(peer_id),
-        )
-        .await
-        .map_err(|_| FfiError::Msg {
-            msg: "connect timeout".into(),
-        })?
-        .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+        let fresh: Arc<dyn Link> =
+            tokio::time::timeout(Duration::from_secs(8), self.node.connect_trusted(peer_id))
+                .await
+                .map_err(|_| FfiError::Msg {
+                    msg: "connect timeout".into(),
+                })?
+                .map_err(|e| FfiError::Msg { msg: e.to_string() })?;
         self.install_link(fresh.clone()).await;
         Ok(fresh)
     }
@@ -1359,7 +1485,10 @@ impl NodeInner {
         }
     }
 
-    async fn ping_with_recovery(self: &Arc<Self>, peer_id: EndpointId) -> Result<PingResult, FfiError> {
+    async fn ping_with_recovery(
+        self: &Arc<Self>,
+        peer_id: EndpointId,
+    ) -> Result<PingResult, FfiError> {
         let dev = self
             .store
             .get(&peer_id.to_string())
@@ -1508,9 +1637,10 @@ impl PhoneBridgeCore {
                 .parent()
                 .map(|p| p.join("sync.db"))
                 .unwrap_or_else(|| PathBuf::from("sync.db"));
-            let sync_db = Arc::new(std::sync::Mutex::new(
-                phonebridge_sync::SyncDb::open(&sync_db_path, &device_id)?,
-            ));
+            let sync_db = Arc::new(std::sync::Mutex::new(phonebridge_sync::SyncDb::open(
+                &sync_db_path,
+                &device_id,
+            )?));
             let node = Arc::new(IrohNode::bind(identity, name.clone(), DeviceKind::Android).await?);
             node.online().await;
             let inner = Arc::new(NodeInner {
@@ -1550,14 +1680,15 @@ impl PhoneBridgeCore {
 
     pub fn pair_with_qr(&self, qr_json: String) -> Result<PeerInfo, FfiError> {
         let inner = self.require_inner()?;
-        let qr = QrPayload::from_json(&qr_json).map_err(|e| FfiError::Msg { msg: e.to_string() })?;
+        let qr =
+            QrPayload::from_json(&qr_json).map_err(|e| FfiError::Msg { msg: e.to_string() })?;
 
         let (device, link) = self.rt.block_on(async {
             let (mut dev, link) = inner.node.pair_with_qr(&qr).await?;
-            if let Some(existing) = inner.store.get(&dev.endpoint_id) {
-                if !existing.revoked {
-                    dev.capabilities = existing.capabilities;
-                }
+            if let Some(existing) = inner.store.get(&dev.endpoint_id)
+                && !existing.revoked
+            {
+                dev.capabilities = existing.capabilities;
             }
             inner.store.upsert(dev.clone())?;
             inner.install_link(link.clone()).await;
@@ -1588,9 +1719,12 @@ impl PhoneBridgeCore {
         let peer_id: EndpointId = peer_endpoint_id
             .parse()
             .map_err(|e: iroh::KeyParsingError| FfiError::Msg { msg: e.to_string() })?;
-        let dev = inner.store.get(&peer_endpoint_id).ok_or_else(|| FfiError::Msg {
-            msg: "peer not paired".into(),
-        })?;
+        let dev = inner
+            .store
+            .get(&peer_endpoint_id)
+            .ok_or_else(|| FfiError::Msg {
+                msg: "peer not paired".into(),
+            })?;
         if dev.revoked {
             return Err(FfiError::Msg {
                 msg: "peer is revoked".into(),
@@ -1641,6 +1775,8 @@ impl PhoneBridgeCore {
         ));
     }
 
+    // Signature is part of the UniFFI API used from Kotlin.
+    #[allow(clippy::too_many_arguments)]
     pub fn post_notification(
         &self,
         notif_id: String,
@@ -1678,6 +1814,8 @@ impl PhoneBridgeCore {
         ));
     }
 
+    // Signature is part of the UniFFI API used from Kotlin.
+    #[allow(clippy::too_many_arguments)]
     pub fn send_media_state(
         &self,
         player_name: String,
@@ -1712,9 +1850,12 @@ impl PhoneBridgeCore {
     ) -> Result<(), FfiError> {
         let inner = self.require_inner()?;
         let target = resolve_peer(&inner.store, endpoint_id)?;
-        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
-            msg: "peer not paired".into(),
-        })?;
+        let dev = inner
+            .store
+            .get(&target.to_string())
+            .ok_or_else(|| FfiError::Msg {
+                msg: "peer not paired".into(),
+            })?;
         if !dev.capabilities.media_control {
             return Err(FfiError::Msg {
                 msg: "media_control capability disabled".into(),
@@ -1758,9 +1899,12 @@ impl PhoneBridgeCore {
     ) -> Result<String, FfiError> {
         let inner = self.require_inner()?;
         let target = resolve_peer(&inner.store, endpoint_id)?;
-        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
-            msg: "peer not paired".into(),
-        })?;
+        let dev = inner
+            .store
+            .get(&target.to_string())
+            .ok_or_else(|| FfiError::Msg {
+                msg: "peer not paired".into(),
+            })?;
         if dev.revoked {
             return Err(FfiError::Msg {
                 msg: "peer is revoked".into(),
@@ -1857,10 +2001,10 @@ impl PhoneBridgeCore {
                     acc.resume_offset,
                     &inner.next_msg_id,
                     move |done| {
-                        if let Ok(mut map) = transfers.try_write() {
-                            if let Some(st) = map.get_mut(&tid_prog) {
-                                st.bytes_done = done;
-                            }
+                        if let Ok(mut map) = transfers.try_write()
+                            && let Some(st) = map.get_mut(&tid_prog)
+                        {
+                            st.bytes_done = done;
                         }
                     },
                 )
@@ -1988,9 +2132,8 @@ impl PhoneBridgeCore {
         let Some(update) = update else {
             return false;
         };
-        self.rt.block_on(
-            inner.broadcast_if(|c| c.clipboard, Body::ClipboardUpdate(update)),
-        );
+        self.rt
+            .block_on(inner.broadcast_if(|c| c.clipboard, Body::ClipboardUpdate(update)));
         true
     }
 
@@ -2112,9 +2255,12 @@ impl PhoneBridgeCore {
         }
         let inner = self.require_inner()?;
         let target = resolve_peer(&inner.store, endpoint_id)?;
-        let dev = inner.store.get(&target.to_string()).ok_or_else(|| FfiError::Msg {
-            msg: "peer not paired".into(),
-        })?;
+        let dev = inner
+            .store
+            .get(&target.to_string())
+            .ok_or_else(|| FfiError::Msg {
+                msg: "peer not paired".into(),
+            })?;
         if !dev.capabilities.remote_commands {
             return Err(FfiError::Msg {
                 msg: "remote_commands capability disabled".into(),
@@ -2141,7 +2287,8 @@ impl PhoneBridgeCore {
         capability: String,
         enabled: bool,
     ) -> Result<(), FfiError> {
-        self.store.set_capability(&endpoint_id, &capability, enabled)?;
+        self.store
+            .set_capability(&endpoint_id, &capability, enabled)?;
         if capability == "remote_commands" && enabled {
             let _ = self.run_remote_command(Some(endpoint_id), "__list__".into());
         }
@@ -2211,7 +2358,10 @@ impl PhoneBridgeCore {
             .collect();
         self.rt.block_on(async move {
             inner
-                .broadcast_if(|c| c.sms, Body::SmsThreadsResponse(SmsThreadsResponse { threads: items }))
+                .broadcast_if(
+                    |c| c.sms,
+                    Body::SmsThreadsResponse(SmsThreadsResponse { threads: items }),
+                )
                 .await;
             Ok(())
         })
@@ -2375,14 +2525,14 @@ impl PhoneBridgeCore {
                 msg: format!("unknown peer {endpoint_id}"),
             });
         }
-        if let Some(inner) = self.inner.lock().expect("inner lock").clone() {
-            if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
-                self.rt.block_on(async move {
-                    if let Some(live) = inner.peers.write().await.remove(&parsed) {
-                        live.link.close("revoked").await;
-                    }
-                });
-            }
+        if let Some(inner) = self.inner.lock().expect("inner lock").clone()
+            && let Ok(parsed) = endpoint_id.parse::<EndpointId>()
+        {
+            self.rt.block_on(async move {
+                if let Some(live) = inner.peers.write().await.remove(&parsed) {
+                    live.link.close("revoked").await;
+                }
+            });
         }
         Ok(())
     }

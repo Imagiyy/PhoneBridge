@@ -10,7 +10,7 @@ pub mod pb {
 }
 
 pub use pb::{
-    envelope::Body, AudioRoutingSetRequest, AudioRoutingState, AudioStreamKind, BatteryStatus,
+    AudioRoutingSetRequest, AudioRoutingState, AudioStreamKind, BatteryStatus,
     CallAudioRouteRequest, CallAudioTarget, ClipboardUpdate, ContactEntry, ContactList,
     ContactListRequest, DeviceKind, Envelope, Error as ProtoError, FileAccept, FileChunk, FileDone,
     FileOffer, FindPhone, FsEntry, FsListRequest, FsListResponse, FsManifest, FsManifestRequest,
@@ -20,7 +20,7 @@ pub use pb::{
     PairRequest, PairResponse, Ping, PointerEvent, PointerEventKind, Pong, RemoteCommandExec,
     RemoteCommandList, RemoteCommandResult, RemoteCommandSpec, SmsMessageItem, SmsMessagesRequest,
     SmsMessagesResponse, SmsSendRequest, SmsSendResult, SmsThreadSummary, SmsThreadsRequest,
-    SmsThreadsResponse, SyncChanged, SyncEntry,
+    SmsThreadsResponse, SyncChanged, SyncEntry, envelope::Body,
 };
 
 /// Wire protocol version for Phase 1+.
@@ -173,4 +173,3 @@ mod tests {
         assert_eq!(decoded, env);
     }
 }
-

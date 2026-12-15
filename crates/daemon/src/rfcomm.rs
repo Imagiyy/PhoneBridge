@@ -149,7 +149,9 @@ impl BluezProfile {
 
 /// Registers PhoneBridge's `org.bluez.Profile1` RFCOMM profile on the system D-Bus
 /// and forwards incoming connections to `tx` (retrying if `bluetoothd` restarts).
-pub fn spawn_rfcomm_server(registered_flag: Arc<AtomicBool>) -> mpsc::UnboundedReceiver<RfcommStream> {
+pub fn spawn_rfcomm_server(
+    registered_flag: Arc<AtomicBool>,
+) -> mpsc::UnboundedReceiver<RfcommStream> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut was_registered = false;
@@ -181,7 +183,13 @@ async fn run_profile_session(
         .at(RFCOMM_PROFILE_PATH, BluezProfile { tx })
         .await?;
 
-    let proxy = Proxy::new(&conn, "org.bluez", "/org/bluez", "org.bluez.ProfileManager1").await?;
+    let proxy = Proxy::new(
+        &conn,
+        "org.bluez",
+        "/org/bluez",
+        "org.bluez.ProfileManager1",
+    )
+    .await?;
     let mut opts: HashMap<&str, Variant<'_>> = HashMap::new();
     opts.insert("Name", Variant::from("PhoneBridge"));
     opts.insert("Role", Variant::from("server"));
@@ -194,20 +202,23 @@ async fn run_profile_session(
         .await?;
 
     registered_flag.store(true, Ordering::Relaxed);
-    info!(uuid = PHONEBRIDGE_RFCOMM_UUID, "registered BlueZ RFCOMM profile");
+    info!(
+        uuid = PHONEBRIDGE_RFCOMM_UUID,
+        "registered BlueZ RFCOMM profile"
+    );
 
     // Keep connection alive while bluetoothd owns org.bluez; re-register if it disappears.
     let dbus_proxy = zbus::fdo::DBusProxy::new(&conn).await?;
     let mut stream = dbus_proxy.receive_name_owner_changed().await?;
     use futures_util::StreamExt;
     while let Some(sig) = stream.next().await {
-        if let Ok(args) = sig.args() {
-            if args.name() == "org.bluez" && args.new_owner().is_none() {
-                warn!("org.bluez disappeared from D-Bus; will re-register RFCOMM profile");
-                break;
-            }
+        if let Ok(args) = sig.args()
+            && args.name() == "org.bluez"
+            && args.new_owner().is_none()
+        {
+            warn!("org.bluez disappeared from D-Bus; will re-register RFCOMM profile");
+            break;
         }
     }
     Ok(())
 }
-
