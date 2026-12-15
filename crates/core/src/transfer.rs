@@ -56,6 +56,14 @@ pub fn compute_blake3_file(path: &Path) -> Result<([u8; 32], u64)> {
     Ok((*hasher.finalize().as_bytes(), total))
 }
 
+/// [`compute_blake3_file`] on Tokio's blocking pool, so hashing a large file
+/// does not stall the async runtime.
+pub async fn compute_blake3_file_async(path: PathBuf) -> Result<([u8; 32], u64)> {
+    tokio::task::spawn_blocking(move || compute_blake3_file(&path))
+        .await
+        .map_err(|e| anyhow::anyhow!("hashing task failed: {e}"))?
+}
+
 /// Manages an incoming resumable file transfer backed by `.part` + `.meta.json`.
 pub struct IncomingFileReceiver {
     dest_dir: PathBuf,
@@ -207,6 +215,13 @@ impl IncomingFileReceiver {
         Ok(self.received_bytes)
     }
 
+    /// [`Self::finalize`] on Tokio's blocking pool (it re-hashes the whole file).
+    pub async fn finalize_async(self) -> Result<(PathBuf, [u8; 32])> {
+        tokio::task::spawn_blocking(move || self.finalize())
+            .await
+            .map_err(|e| anyhow::anyhow!("finalize task failed: {e}"))?
+    }
+
     /// Verifies the full `.part` file BLAKE3 hash and atomically moves it into `dest_dir`.
     pub fn finalize(mut self) -> Result<(PathBuf, [u8; 32])> {
         self.file.flush()?;
@@ -314,6 +329,18 @@ pub fn build_file_offer_rel(
         })),
     };
     Ok((env, hash, total_bytes, safe_name))
+}
+
+/// [`build_file_offer_rel`] on Tokio's blocking pool (it hashes the whole file).
+pub async fn build_file_offer_rel_async(
+    transfer_id: String,
+    path: PathBuf,
+    rel_path: String,
+    msg_id: u64,
+) -> Result<(Envelope, [u8; 32], u64, String)> {
+    tokio::task::spawn_blocking(move || build_file_offer_rel(transfer_id, &path, &rel_path, msg_id))
+        .await
+        .map_err(|e| anyhow::anyhow!("hashing task failed: {e}"))?
 }
 
 /// Helper to construct a [`FileAccept`] envelope.
@@ -433,6 +460,30 @@ mod tests {
         let (saved2, _) = rx2.finalize().unwrap();
         assert_eq!(saved2, saved);
         assert_eq!(fs::read(&saved2).unwrap(), payload2);
+    }
+
+    #[tokio::test]
+    async fn async_offer_and_finalize_match_blocking_versions() {
+        let src_dir = tempfile::tempdir().unwrap();
+        let dst_dir = tempfile::tempdir().unwrap();
+        let src = src_dir.path().join("a.bin");
+        let payload: Vec<u8> = (0..200_000).map(|i| (i % 253) as u8).collect();
+        fs::write(&src, &payload).unwrap();
+
+        let (env, hash, total, name) =
+            build_file_offer_rel_async("t20".into(), src.clone(), String::new(), 1)
+                .await
+                .unwrap();
+        assert_eq!((hash, total), compute_blake3_file(&src).unwrap());
+        assert_eq!(compute_blake3_file_async(src.clone()).await.unwrap(), (hash, total));
+        let Some(Body::FileOffer(offer)) = env.body else { panic!("expected FileOffer") };
+        assert_eq!(name, "a.bin");
+
+        let (mut rx, _) = IncomingFileReceiver::prepare(dst_dir.path(), &offer).unwrap();
+        rx.write_chunk(0, &payload).unwrap();
+        let (saved, verified) = rx.finalize_async().await.unwrap();
+        assert_eq!(verified, hash);
+        assert_eq!(fs::read(saved).unwrap(), payload);
     }
 
     #[test]

@@ -33,7 +33,7 @@ use phonebridge_core::{
     sanitize::{jail_join, sanitize_desktop_text, sanitize_dial_number, sanitize_rel_path},
     transfer::{
         IncomingFileReceiver, TransferStatus, build_file_accept, build_file_done,
-        build_file_offer_rel, stream_file_chunks,
+        build_file_offer_rel, build_file_offer_rel_async, stream_file_chunks,
     },
 };
 use tokio::{
@@ -600,7 +600,8 @@ impl NodeInner {
         let transfer_id = format!("tx-{}", now_unix_ms());
         let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
         let (offer_env, expected_hash, total_bytes, safe_name) =
-            build_file_offer_rel(transfer_id.clone(), &file_path, &rel_path, msg_id)
+            build_file_offer_rel_async(transfer_id.clone(), file_path.clone(), rel_path.clone(), msg_id)
+                .await
                 .map_err(|e| e.to_string())?;
         self.transfers.write().await.insert(
             transfer_id.clone(),
@@ -796,9 +797,44 @@ impl NodeInner {
                 Err(_) => break,
             }
         }
-        let mut guard = self.peers.write().await;
-        if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
-            guard.remove(&peer_id);
+        let peer_gone = {
+            let mut guard = self.peers.write().await;
+            if guard.get(&peer_id).is_some_and(|p| p.generation == generation) {
+                guard.remove(&peer_id);
+                true
+            } else {
+                false
+            }
+        };
+        if peer_gone {
+            self.drop_incoming_for_peer(&peer_id).await;
+        }
+    }
+
+    /// Drops half-finished incoming transfers from a peer whose link is gone.
+    /// The `.part` files stay on disk, so re-sending the same file resumes it.
+    async fn drop_incoming_for_peer(&self, peer_id: &EndpointId) {
+        let dropped: Vec<String> = {
+            let mut rx_map = self.incoming_rx.lock().await;
+            let ids: Vec<String> = rx_map
+                .iter()
+                .filter(|(_, (owner, _))| owner == peer_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                rx_map.remove(id);
+            }
+            ids
+        };
+        if dropped.is_empty() {
+            return;
+        }
+        let mut transfers = self.transfers.write().await;
+        for id in dropped {
+            if let Some(st) = transfers.get_mut(&id) {
+                st.state = "failed".into();
+                st.error = Some("connection lost; send the file again to resume".into());
+            }
         }
     }
 
@@ -1106,7 +1142,13 @@ impl NodeInner {
                         let db = self.sync_db.lock().expect("sync db lock");
                         db.records().unwrap_or_default()
                     };
-                    match phonebridge_sync::scan_dir_with_cache(&self.downloads_dir, &known) {
+                    let root = self.downloads_dir.clone();
+                    let scan = tokio::task::spawn_blocking(move || {
+                        phonebridge_sync::scan_dir_with_cache(&root, &known)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(anyhow::anyhow!("scan task failed: {e}")));
+                    match scan {
                         Ok(scan) => {
                             let db = self.sync_db.lock().expect("sync db lock");
                             let _ = db.observe_scan(&scan);
@@ -1214,7 +1256,7 @@ impl NodeInner {
                     let (_, rx) = rx_map.remove(&transfer_id).unwrap();
                     drop(rx_map);
                     let msg_id = self.next_msg_id.fetch_add(1, Ordering::Relaxed);
-                    match rx.finalize() {
+                    match rx.finalize_async().await {
                         Ok((saved_path, hash)) => {
                             let file_name = saved_path
                                 .file_name()
