@@ -40,7 +40,10 @@ impl CommandRegistry {
             return (false, "invalid command_id".into());
         }
         let Some(cmd) = self.commands.iter().find(|c| c.id == command_id) else {
-            return (false, format!("command '{command_id}' not in local allowlist"));
+            return (
+                false,
+                format!("command '{command_id}' not in local allowlist"),
+            );
         };
         let mut child = match Command::new(&cmd.program)
             .args(&cmd.args)
@@ -56,7 +59,11 @@ impl CommandRegistry {
             Ok(Ok(status)) if status.success() => (true, format!("ran {}", cmd.label)),
             Ok(Ok(status)) => (
                 false,
-                format!("{} exited with {}", cmd.program, status.code().unwrap_or(-1)),
+                format!(
+                    "{} exited with {}",
+                    cmd.program,
+                    status.code().unwrap_or(-1)
+                ),
             ),
             Ok(Err(err)) => (false, format!("failed to wait for {}: {err}", cmd.program)),
             Err(_) => {
@@ -71,16 +78,15 @@ impl CommandRegistry {
 }
 
 fn config_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("phonebridge/commands.json"));
-        }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("phonebridge/commands.json"));
     }
     std::env::var("HOME")
         .ok()
         .map(|h| PathBuf::from(h).join(".config/phonebridge/commands.json"))
 }
-
 
 #[cfg(test)]
 mod tests {

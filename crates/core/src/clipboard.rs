@@ -140,7 +140,11 @@ mod tests {
     #[test]
     fn skips_sensitive_and_oversized_clips() {
         let mut guard = ClipboardGuard::new("linux-1".into());
-        assert!(guard.prepare_outgoing("text/plain", b"s3cr3t-otp", true).is_none());
+        assert!(
+            guard
+                .prepare_outgoing("text/plain", b"s3cr3t-otp", true)
+                .is_none()
+        );
         assert!(guard.prepare_outgoing("text/plain", b"", false).is_none());
         let big = vec![b'a'; MAX_CLIPBOARD_BYTES + 1];
         assert!(guard.prepare_outgoing("text/plain", &big, false).is_none());
@@ -187,4 +191,3 @@ mod tests {
         }
     }
 }
-

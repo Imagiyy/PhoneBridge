@@ -16,7 +16,9 @@ use crate::{
     DeviceIdentity, MAX_FRAME_BYTES, MAX_PAIRING_FRAME_BYTES, PROTOCOL_VERSION,
     link::{Link, LinkError, LinkKind, PeerTrustStore},
     pairing::{DeviceKind, PairedDevice, PairingError, PairingSession, QrPayload, now_unix_ms},
-    proto::{Body, Envelope, PairRequest, PairResponse, read_framed_envelope, write_framed_envelope},
+    proto::{
+        Body, Envelope, PairRequest, PairResponse, read_framed_envelope, write_framed_envelope,
+    },
 };
 
 /// ALPN identifier for PhoneBridge QUIC connections over iroh.
@@ -267,11 +269,9 @@ impl IrohNode {
 
         if trust_store.is_trusted(&remote_id).await {
             return match conn.accept_bi().await {
-                Ok((send, recv)) => {
-                    Some(Ok(AcceptedConnection::Trusted(Arc::new(IrohLink::new(
-                        conn, send, recv,
-                    )))))
-                }
+                Ok((send, recv)) => Some(Ok(AcceptedConnection::Trusted(Arc::new(IrohLink::new(
+                    conn, send, recv,
+                ))))),
                 Err(e) => Some(Err(LinkError::Transport(e.to_string()))),
             };
         }
@@ -472,8 +472,11 @@ mod tests {
         let host_clone = host.clone();
         let trust_clone = trust.clone();
         let sess_clone = session.clone();
-        let reject_task =
-            tokio::spawn(async move { host_clone.accept_next(&*trust_clone, Some(&sess_clone)).await });
+        let reject_task = tokio::spawn(async move {
+            host_clone
+                .accept_next(&*trust_clone, Some(&sess_clone))
+                .await
+        });
 
         let rogue_conn = rogue
             .connect_trusted(host.endpoint_id())
@@ -497,8 +500,11 @@ mod tests {
         let host_clone = host.clone();
         let trust_clone = trust.clone();
         let sess_clone = session.clone();
-        let accept_task =
-            tokio::spawn(async move { host_clone.accept_next(&*trust_clone, Some(&sess_clone)).await });
+        let accept_task = tokio::spawn(async move {
+            host_clone
+                .accept_next(&*trust_clone, Some(&sess_clone))
+                .await
+        });
 
         let (paired, phone_link) = phone.pair_with_qr(&offer.qr).await.unwrap();
         assert_eq!(paired.name, "fedora-laptop");
@@ -560,8 +566,11 @@ mod tests {
         let host_clone = host.clone();
         let trust_clone = trust.clone();
         let sess_clone = session.clone();
-        let accept_task =
-            tokio::spawn(async move { host_clone.accept_next(&*trust_clone, Some(&sess_clone)).await });
+        let accept_task = tokio::spawn(async move {
+            host_clone
+                .accept_next(&*trust_clone, Some(&sess_clone))
+                .await
+        });
         let phone_task = tokio::spawn(async move { phone.pair_with_qr(&offer2.qr).await });
 
         let host_link2 = match accept_task.await.unwrap().unwrap().unwrap() {
@@ -618,4 +627,3 @@ mod tests {
         }
     }
 }
-

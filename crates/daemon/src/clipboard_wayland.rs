@@ -21,8 +21,9 @@ use phonebridge_core::clipboard::MAX_CLIPBOARD_BYTES;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, Proxy, QueueHandle,
     backend::ObjectId,
+    delegate_noop,
     protocol::{wl_registry, wl_seat},
 };
 use wayland_protocols::ext::data_control::v1::client::{
@@ -66,8 +67,10 @@ impl WaylandClipboardHandle {
     }
 }
 
-pub fn spawn_wayland_clipboard()
--> Option<(WaylandClipboardHandle, mpsc::UnboundedReceiver<LocalClipboardClip>)> {
+pub fn spawn_wayland_clipboard() -> Option<(
+    WaylandClipboardHandle,
+    mpsc::UnboundedReceiver<LocalClipboardClip>,
+)> {
     let conn = match Connection::connect_to_env() {
         Ok(c) => c,
         Err(err) => {
@@ -192,11 +195,8 @@ impl ClipboardState {
         }
     }
 
-    fn handle_offer_selection<F>(
-        &mut self,
-        offer_id: Option<ObjectId>,
-        receive_fn: F,
-    ) where
+    fn handle_offer_selection<F>(&mut self, offer_id: Option<ObjectId>, receive_fn: F)
+    where
         F: FnOnce(&str, OwnedFd),
     {
         let Some(id) = offer_id else {
@@ -228,14 +228,14 @@ impl ClipboardState {
 
         let tx = self.clip_tx.clone();
         std::thread::spawn(move || {
-            if let Ok(bytes) = read_fd_bounded(read_fd, MAX_CLIPBOARD_BYTES) {
-                if !bytes.is_empty() {
-                    let _ = tx.send(LocalClipboardClip {
-                        mime_type: chosen,
-                        data: bytes,
-                        sensitive: false,
-                    });
-                }
+            if let Ok(bytes) = read_fd_bounded(read_fd, MAX_CLIPBOARD_BYTES)
+                && !bytes.is_empty()
+            {
+                let _ = tx.send(LocalClipboardClip {
+                    mime_type: chosen,
+                    data: bytes,
+                    sensitive: false,
+                });
             }
         });
     }
@@ -318,12 +318,18 @@ fn run_clipboard_loop(
         clip_tx,
     };
 
-    event_queue.roundtrip(&mut state).context("initial roundtrip")?;
+    event_queue
+        .roundtrip(&mut state)
+        .context("initial roundtrip")?;
     state.setup_device(&qh);
-    event_queue.roundtrip(&mut state).context("device roundtrip")?;
+    event_queue
+        .roundtrip(&mut state)
+        .context("device roundtrip")?;
 
     if state.device.is_none() {
-        anyhow::bail!("compositor offers neither ext_data_control_v1 nor zwlr_data_control_manager_v1");
+        anyhow::bail!(
+            "compositor offers neither ext_data_control_v1 nor zwlr_data_control_manager_v1"
+        );
     }
 
     loop {
@@ -413,14 +419,12 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for ClipboardState {
             ext_data_control_device_v1::Event::DataOffer { id } => {
                 state.offers.insert(id.id(), Vec::new());
             }
-            ext_data_control_device_v1::Event::Selection { id } => {
-                if let Some(offer) = id {
-                    let oid = offer.id();
-                    state.handle_offer_selection(Some(oid), |mime, fd| {
-                        offer.receive(mime.to_string(), fd.as_fd());
-                    });
-                    offer.destroy();
-                }
+            ext_data_control_device_v1::Event::Selection { id: Some(offer) } => {
+                let oid = offer.id();
+                state.handle_offer_selection(Some(oid), |mime, fd| {
+                    offer.receive(mime.to_string(), fd.as_fd());
+                });
+                offer.destroy();
             }
             _ => {}
         }
@@ -440,10 +444,10 @@ impl Dispatch<ExtDataControlOfferV1, ()> for ClipboardState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
-            if let Some(list) = state.offers.get_mut(&proxy.id()) {
-                list.push(mime_type);
-            }
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event
+            && let Some(list) = state.offers.get_mut(&proxy.id())
+        {
+            list.push(mime_type);
         }
     }
 }
@@ -482,14 +486,12 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for ClipboardState {
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
                 state.offers.insert(id.id(), Vec::new());
             }
-            zwlr_data_control_device_v1::Event::Selection { id } => {
-                if let Some(offer) = id {
-                    let oid = offer.id();
-                    state.handle_offer_selection(Some(oid), |mime, fd| {
-                        offer.receive(mime.to_string(), fd.as_fd());
-                    });
-                    offer.destroy();
-                }
+            zwlr_data_control_device_v1::Event::Selection { id: Some(offer) } => {
+                let oid = offer.id();
+                state.handle_offer_selection(Some(oid), |mime, fd| {
+                    offer.receive(mime.to_string(), fd.as_fd());
+                });
+                offer.destroy();
             }
             _ => {}
         }
@@ -509,10 +511,10 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for ClipboardState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event {
-            if let Some(list) = state.offers.get_mut(&proxy.id()) {
-                list.push(mime_type);
-            }
+        if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event
+            && let Some(list) = state.offers.get_mut(&proxy.id())
+        {
+            list.push(mime_type);
         }
     }
 }

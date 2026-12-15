@@ -106,4 +106,3 @@ mod tests {
         assert!(!dbg.contains(&hex::encode(id.x25519_secret())));
     }
 }
-

@@ -115,18 +115,29 @@ impl Harness {
         self.db_b.record(rec).unwrap();
     }
 
-    fn apply(&mut self, action: Action, local: &std::collections::HashMap<String, FileRecord>, remote: &std::collections::HashMap<String, FileRecord>) {
+    fn apply(
+        &mut self,
+        action: Action,
+        local: &std::collections::HashMap<String, FileRecord>,
+        remote: &std::collections::HashMap<String, FileRecord>,
+    ) {
         self.seq += 1;
         match action {
             Action::Push { path } => {
                 move_to_trash(&self.root_b, &path, self.seq);
-                copy_file(&join_rel(&self.root_a, &path), &join_rel(&self.root_b, &path));
+                copy_file(
+                    &join_rel(&self.root_a, &path),
+                    &join_rel(&self.root_b, &path),
+                );
                 let w = local.get(&path).unwrap();
                 self.set_both(&synced_record(w, remote.get(&path)));
             }
             Action::Pull { path } => {
                 move_to_trash(&self.root_a, &path, self.seq);
-                copy_file(&join_rel(&self.root_b, &path), &join_rel(&self.root_a, &path));
+                copy_file(
+                    &join_rel(&self.root_b, &path),
+                    &join_rel(&self.root_a, &path),
+                );
                 let w = remote.get(&path).unwrap();
                 self.set_both(&synced_record(w, local.get(&path)));
             }
@@ -180,7 +191,11 @@ impl Harness {
                 self.db_b.remove_record(&from).unwrap();
                 self.set_both(&rec);
             }
-            Action::Conflict { path, winner, conflict_path } => {
+            Action::Conflict {
+                path,
+                winner,
+                conflict_path,
+            } => {
                 let (winner_rec, loser_rec, winner_root, loser_root) = match winner {
                     Side::Local => (
                         local.get(&path).unwrap().clone(),
@@ -240,10 +255,10 @@ impl Harness {
                 let p = entry.path();
                 if entry.file_type().map(|f| f.is_dir()).unwrap_or(false) {
                     walk(&p, out);
-                } else if entry.file_type().map(|f| f.is_file()).unwrap_or(false) {
-                    if let Ok(bytes) = fs::read(&p) {
-                        out.insert(hash_of(&bytes));
-                    }
+                } else if entry.file_type().map(|f| f.is_file()).unwrap_or(false)
+                    && let Ok(bytes) = fs::read(&p)
+                {
+                    out.insert(hash_of(&bytes));
                 }
             }
         }
@@ -300,7 +315,10 @@ fn run_case(ops: &[(u8, u8, u8)]) {
 
     let files_a = h.main_files(&root_a);
     let files_b = h.main_files(&root_b);
-    assert_eq!(files_a, files_b, "replicas diverged: a={files_a:?} b={files_b:?}");
+    assert_eq!(
+        files_a, files_b,
+        "replicas diverged: a={files_a:?} b={files_b:?}"
+    );
 
     // Per-cycle survival is asserted inside sync_cycle; here just converge.
 }

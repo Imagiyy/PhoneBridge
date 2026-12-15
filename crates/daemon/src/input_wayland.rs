@@ -15,7 +15,9 @@ use std::{
 };
 
 use anyhow::Result;
-use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, uinput::VirtualDevice};
+use evdev::{
+    AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, uinput::VirtualDevice,
+};
 use nix::{
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::memfd::{MemFdCreateFlag, memfd_create},
@@ -171,20 +173,20 @@ impl WaylandInputState {
     }
 
     fn setup_devices(&mut self, qh: &QueueHandle<Self>) {
-        if let (Some(seat), Some(mgr)) = (&self.seat, &self.ptr_mgr) {
-            if self.vptr.is_none() {
-                self.vptr = Some(mgr.create_virtual_pointer(Some(seat), qh, ()));
-            }
+        if let (Some(seat), Some(mgr)) = (&self.seat, &self.ptr_mgr)
+            && self.vptr.is_none()
+        {
+            self.vptr = Some(mgr.create_virtual_pointer(Some(seat), qh, ()));
         }
-        if let (Some(seat), Some(mgr)) = (&self.seat, &self.kbd_mgr) {
-            if self.vkbd.is_none() {
-                self.vkbd = Some(mgr.create_virtual_keyboard(seat, qh, ()));
-            }
+        if let (Some(seat), Some(mgr)) = (&self.seat, &self.kbd_mgr)
+            && self.vkbd.is_none()
+        {
+            self.vkbd = Some(mgr.create_virtual_keyboard(seat, qh, ()));
         }
-        if self.wl_kbd.is_none() {
-            if let Some(seat) = &self.seat {
-                self.wl_kbd = Some(seat.get_keyboard(qh, ()));
-            }
+        if self.wl_kbd.is_none()
+            && let Some(seat) = &self.seat
+        {
+            self.wl_kbd = Some(seat.get_keyboard(qh, ()));
         }
     }
 
@@ -480,47 +482,57 @@ fn run_uinput_fallback(cmd_rx: &std_mpsc::Receiver<InputCmd>) -> Result<()> {
                     let _ = vdev.emit(&batch);
                 }
             }
-            InputCmd::Key(ev) => match KeyEventKind::try_from(ev.kind).unwrap_or(KeyEventKind::Unspecified) {
-                KeyEventKind::KeyLinux => {
-                    let c = ev.keycode as u16;
-                    if ev.pressed {
-                        held_keys.insert(c);
-                    } else {
-                        held_keys.remove(&c);
+            InputCmd::Key(ev) => {
+                match KeyEventKind::try_from(ev.kind).unwrap_or(KeyEventKind::Unspecified) {
+                    KeyEventKind::KeyLinux => {
+                        let c = ev.keycode as u16;
+                        if ev.pressed {
+                            held_keys.insert(c);
+                        } else {
+                            held_keys.remove(&c);
+                        }
+                        let _ = vdev.emit(&[InputEvent::new(
+                            EventType::KEY.0,
+                            c,
+                            if ev.pressed { 1 } else { 0 },
+                        )]);
                     }
-                    let _ = vdev.emit(&[InputEvent::new(
-                        EventType::KEY.0,
-                        c,
-                        if ev.pressed { 1 } else { 0 },
-                    )]);
-                }
-                KeyEventKind::Utf8Text => {
-                    for ch in ev.text.chars() {
-                        if let Some((shift, code)) = ascii_to_evdev(ch) {
-                            let mut batch = Vec::new();
-                            if shift {
-                                batch.push(InputEvent::new(EventType::KEY.0, KEY_LEFTSHIFT as u16, 1));
+                    KeyEventKind::Utf8Text => {
+                        for ch in ev.text.chars() {
+                            if let Some((shift, code)) = ascii_to_evdev(ch) {
+                                let mut batch = Vec::new();
+                                if shift {
+                                    batch.push(InputEvent::new(
+                                        EventType::KEY.0,
+                                        KEY_LEFTSHIFT as u16,
+                                        1,
+                                    ));
+                                }
+                                batch.push(InputEvent::new(EventType::KEY.0, code as u16, 1));
+                                batch.push(InputEvent::new(EventType::KEY.0, code as u16, 0));
+                                if shift {
+                                    batch.push(InputEvent::new(
+                                        EventType::KEY.0,
+                                        KEY_LEFTSHIFT as u16,
+                                        0,
+                                    ));
+                                }
+                                let _ = vdev.emit(&batch);
                             }
-                            batch.push(InputEvent::new(EventType::KEY.0, code as u16, 1));
-                            batch.push(InputEvent::new(EventType::KEY.0, code as u16, 0));
-                            if shift {
-                                batch.push(InputEvent::new(EventType::KEY.0, KEY_LEFTSHIFT as u16, 0));
-                            }
+                        }
+                    }
+                    KeyEventKind::ReleaseAll => {
+                        let batch: Vec<_> = held_keys
+                            .drain()
+                            .map(|c| InputEvent::new(EventType::KEY.0, c, 0))
+                            .collect();
+                        if !batch.is_empty() {
                             let _ = vdev.emit(&batch);
                         }
                     }
+                    KeyEventKind::Unspecified => {}
                 }
-                KeyEventKind::ReleaseAll => {
-                    let batch: Vec<_> = held_keys
-                        .drain()
-                        .map(|c| InputEvent::new(EventType::KEY.0, c, 0))
-                        .collect();
-                    if !batch.is_empty() {
-                        let _ = vdev.emit(&batch);
-                    }
-                }
-                KeyEventKind::Unspecified => {}
-            },
+            }
             InputCmd::ReleaseAll => {
                 let batch: Vec<_> = held_keys
                     .drain()
@@ -726,15 +738,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandInputState {
             let mut buf = vec![0u8; (size as usize).min(256 * 1024)];
             if file.read_exact(&mut buf).is_ok() {
                 state.keymap_bytes = Some(buf);
-                if let Some(ref vkbd) = state.vkbd {
-                    if let Ok(mfd) = create_keymap_memfd(state.keymap_bytes.as_ref().unwrap()) {
-                        vkbd.keymap(
-                            wl_keyboard::KeymapFormat::XkbV1 as u32,
-                            mfd.as_fd(),
-                            size,
-                        );
-                        state.keymap_sent = true;
-                    }
+                if let Some(ref vkbd) = state.vkbd
+                    && let Ok(mfd) = create_keymap_memfd(state.keymap_bytes.as_ref().unwrap())
+                {
+                    vkbd.keymap(wl_keyboard::KeymapFormat::XkbV1 as u32, mfd.as_fd(), size);
+                    state.keymap_sent = true;
                 }
             }
         }

@@ -202,24 +202,42 @@ mod tests {
         assert!(sanitize_filename("..").is_err());
         assert!(sanitize_filename("...").is_err());
         assert_eq!(sanitize_filename("a\0b\nc.txt").unwrap(), "abc.txt");
-        assert_eq!(sanitize_filename("C:\\Users\\evil\\photo.jpg").unwrap(), "photo.jpg");
+        assert_eq!(
+            sanitize_filename("C:\\Users\\evil\\photo.jpg").unwrap(),
+            "photo.jpg"
+        );
     }
 
     #[test]
     fn sanitizes_relative_paths_and_blocks_traversal() {
-        assert_eq!(sanitize_rel_path("a/b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(
+            sanitize_rel_path("a/b.txt").unwrap(),
+            PathBuf::from("a/b.txt")
+        );
         assert_eq!(sanitize_rel_path("").unwrap(), PathBuf::new());
-        assert_eq!(sanitize_rel_path("./a//b.txt").unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(
+            sanitize_rel_path("./a//b.txt").unwrap(),
+            PathBuf::from("a/b.txt")
+        );
         assert!(sanitize_rel_path("../etc/passwd").is_err());
         assert!(sanitize_rel_path("a/../../b").is_err());
         assert!(sanitize_rel_path("/abs/path").is_err());
-        assert_eq!(sanitize_rel_path("DCIM/Camera/IMG 1.jpg").unwrap(), PathBuf::from("DCIM/Camera/IMG 1.jpg"));
+        assert_eq!(
+            sanitize_rel_path("DCIM/Camera/IMG 1.jpg").unwrap(),
+            PathBuf::from("DCIM/Camera/IMG 1.jpg")
+        );
     }
 
     #[test]
     fn rel_paths_keep_dotfiles_but_block_reserved_dirs() {
-        assert_eq!(sanitize_rel_path(".nomedia").unwrap(), PathBuf::from(".nomedia"));
-        assert_eq!(sanitize_rel_path("proj/.gitignore").unwrap(), PathBuf::from("proj/.gitignore"));
+        assert_eq!(
+            sanitize_rel_path(".nomedia").unwrap(),
+            PathBuf::from(".nomedia")
+        );
+        assert_eq!(
+            sanitize_rel_path("proj/.gitignore").unwrap(),
+            PathBuf::from("proj/.gitignore")
+        );
         assert!(sanitize_rel_path(".partial/x.part").is_err());
         assert!(sanitize_rel_path("a/.phonebridge-trash/x").is_err());
         assert!(sanitize_rel_path("a/\u{0}/b").is_err());
@@ -228,13 +246,22 @@ mod tests {
 
     #[test]
     fn sanitizes_desktop_text() {
-        assert_eq!(sanitize_desktop_text("Foo\nExec=sh %u\r\n  Bar\0", "App"), "Foo Exec=sh u Bar");
-        assert_eq!(sanitize_desktop_text("   \n\t ", "Android App"), "Android App");
+        assert_eq!(
+            sanitize_desktop_text("Foo\nExec=sh %u\r\n  Bar\0", "App"),
+            "Foo Exec=sh u Bar"
+        );
+        assert_eq!(
+            sanitize_desktop_text("   \n\t ", "Android App"),
+            "Android App"
+        );
     }
 
     #[test]
     fn validates_dial_numbers_dtmf_and_contact_matching() {
-        assert_eq!(sanitize_dial_number("+91 (987) 654-3210").unwrap(), "+919876543210");
+        assert_eq!(
+            sanitize_dial_number("+91 (987) 654-3210").unwrap(),
+            "+919876543210"
+        );
         assert_eq!(sanitize_dial_number("*#06#").unwrap(), "*#06#");
         assert!(sanitize_dial_number("<1234>").is_err());
         assert!(sanitize_dial_number("").is_err());
@@ -244,4 +271,3 @@ mod tests {
         assert!(!phone_numbers_match("1234567", "7654321"));
     }
 }
-

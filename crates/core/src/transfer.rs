@@ -116,7 +116,7 @@ impl IncomingFileReceiver {
             } else {
                 dest_dir.join(parent)
             };
-            let rel_digest = hex::encode(blake3::hash(offer.rel_path.as_bytes()).as_bytes()[..8].to_vec());
+            let rel_digest = hex::encode(&blake3::hash(offer.rel_path.as_bytes()).as_bytes()[..8]);
             (
                 subdir,
                 true,
@@ -129,18 +129,18 @@ impl IncomingFileReceiver {
         let meta_path = partial_dir.join(format!("{key}.meta.json"));
 
         let mut resume_offset = 0u64;
-        if part_path.exists() && meta_path.exists() {
-            if let Ok(raw_meta) = fs::read_to_string(&meta_path) {
-                if let Ok(meta) = serde_json::from_str::<PartMeta>(&raw_meta) {
-                    let len = fs::metadata(&part_path)?.len();
-                    if meta.expected_blake3 == expected_hex
-                        && meta.total_bytes == offer.total_bytes
-                        && meta.rel_path == offer.rel_path
-                        && len <= offer.total_bytes
-                    {
-                        resume_offset = len;
-                    }
-                }
+        if part_path.exists()
+            && meta_path.exists()
+            && let Ok(raw_meta) = fs::read_to_string(&meta_path)
+            && let Ok(meta) = serde_json::from_str::<PartMeta>(&raw_meta)
+        {
+            let len = fs::metadata(&part_path)?.len();
+            if meta.expected_blake3 == expected_hex
+                && meta.total_bytes == offer.total_bytes
+                && meta.rel_path == offer.rel_path
+                && len <= offer.total_bytes
+            {
+                resume_offset = len;
             }
         }
 
@@ -295,7 +295,11 @@ where
 }
 
 /// Builds a [`FileOffer`] envelope for `path`.
-pub fn build_file_offer(transfer_id: String, path: &Path, msg_id: u64) -> Result<(Envelope, [u8; 32], u64, String)> {
+pub fn build_file_offer(
+    transfer_id: String,
+    path: &Path,
+    msg_id: u64,
+) -> Result<(Envelope, [u8; 32], u64, String)> {
     build_file_offer_rel(transfer_id, path, "", msg_id)
 }
 
@@ -475,8 +479,13 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!((hash, total), compute_blake3_file(&src).unwrap());
-        assert_eq!(compute_blake3_file_async(src.clone()).await.unwrap(), (hash, total));
-        let Some(Body::FileOffer(offer)) = env.body else { panic!("expected FileOffer") };
+        assert_eq!(
+            compute_blake3_file_async(src.clone()).await.unwrap(),
+            (hash, total)
+        );
+        let Some(Body::FileOffer(offer)) = env.body else {
+            panic!("expected FileOffer")
+        };
         assert_eq!(name, "a.bin");
 
         let (mut rx, _) = IncomingFileReceiver::prepare(dst_dir.path(), &offer).unwrap();
@@ -503,4 +512,3 @@ mod tests {
         assert_eq!(saved, dst_dir.path().join("Pictures/.nomedia"));
     }
 }
-
