@@ -74,7 +74,7 @@ pub async fn mount(state: Arc<DaemonState>) -> Result<()> {
     if std::fs::read_dir(&mountpoint)?.next().is_some() {
         bail!("mountpoint {} is not empty", mountpoint.display());
     }
-    let fs = PhoneFs::new(state.clone(), peer_id, mountpoint.clone());
+    let fs = PhoneFs::new(state.clone(), peer_id);
     let mut cfg = Config::default();
     cfg.mount_options
         .push(MountOption::FSName("phonebridge".to_string()));
@@ -115,7 +115,6 @@ struct CachedStat {
 struct PhoneFs {
     state: Arc<DaemonState>,
     peer_id: EndpointId,
-    mountpoint: std::path::PathBuf,
     rt: tokio::runtime::Handle,
     uid: u32,
     gid: u32,
@@ -128,7 +127,7 @@ struct PhoneFs {
 }
 
 impl PhoneFs {
-    fn new(state: Arc<DaemonState>, peer_id: EndpointId, mountpoint: std::path::PathBuf) -> Self {
+    fn new(state: Arc<DaemonState>, peer_id: EndpointId) -> Self {
         let mut inodes = HashMap::new();
         inodes.insert(1u64, String::new());
         let mut paths = HashMap::new();
@@ -136,7 +135,6 @@ impl PhoneFs {
         Self {
             state,
             peer_id,
-            mountpoint,
             rt: tokio::runtime::Handle::current(),
             uid: unsafe { nix::libc::getuid() },
             gid: unsafe { nix::libc::getgid() },
@@ -190,6 +188,8 @@ impl PhoneFs {
     fn errno_for(msg: &str) -> Errno {
         if msg.contains("not found") || msg.contains("No such") {
             Errno::ENOENT
+        } else if msg.starts_with("permission denied") || msg.contains("Permission denied") {
+            Errno::EACCES
         } else {
             Errno::EIO
         }
@@ -484,23 +484,40 @@ impl Filesystem for PhoneFs {
         };
         let state = self.state.clone();
         let peer = self.peer_id;
-        let resp = self.rt.block_on(async move {
-            state
-                .fs_request(
-                    peer,
-                    Body::FsReadRequest(FsReadRequest {
-                        path: rel,
-                        offset,
-                        length: size as u64,
-                    }),
-                    OP_TIMEOUT,
-                )
-                .await
+        // The phone caps each read reply (256 KiB), but FUSE treats a short reply as
+        // end-of-file, so keep requesting until `size` bytes arrive or the phone hits EOF.
+        let resp: Result<Vec<u8>, Errno> = self.rt.block_on(async move {
+            let want = size as usize;
+            let mut out = Vec::with_capacity(want);
+            while out.len() < want {
+                let r = state
+                    .fs_request(
+                        peer,
+                        Body::FsReadRequest(FsReadRequest {
+                            path: rel.clone(),
+                            offset: offset + out.len() as u64,
+                            length: (want - out.len()) as u64,
+                        }),
+                        OP_TIMEOUT,
+                    )
+                    .await;
+                match r {
+                    Ok(FsResponse::Read(r)) if r.error.is_empty() => {
+                        let got = r.data.len();
+                        out.extend_from_slice(&r.data);
+                        if got == 0 || r.eof {
+                            break;
+                        }
+                    }
+                    Ok(FsResponse::Read(r)) => return Err(Self::errno_for(&r.error)),
+                    _ => return Err(Errno::EIO),
+                }
+            }
+            Ok(out)
         });
         match resp {
-            Ok(FsResponse::Read(r)) if r.error.is_empty() => reply.data(&r.data),
-            Ok(FsResponse::Read(r)) => reply.error(Self::errno_for(&r.error)),
-            _ => reply.error(Errno::EIO),
+            Ok(data) => reply.data(&data),
+            Err(e) => reply.error(e),
         }
     }
 

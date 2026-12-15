@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
 use phonebridge_core::{
-    Link, PROTOCOL_VERSION, Envelope,
+    PROTOCOL_VERSION, Envelope,
     pairing::now_unix_ms,
     proto::{
         Body, FsListResponse, FsManifest, FsMutateRequest, FsMutateResponse, FsReadResponse,
@@ -123,6 +123,7 @@ async fn manifest_req(
         )
         .await?;
     match resp {
+        FsResponse::Manifest(m) if !m.error.is_empty() => bail!("{}", m.error),
         FsResponse::Manifest(m) => Ok(m.entries),
         _ => bail!("unexpected manifest response"),
     }
