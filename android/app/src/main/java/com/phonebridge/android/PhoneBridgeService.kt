@@ -885,7 +885,7 @@ class PhoneBridgeService : Service() {
         return builder
             .setContentTitle("PhoneBridge")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_stat_phonebridge)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .build()

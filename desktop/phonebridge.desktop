@@ -1,10 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=PhoneBridge
+GenericName=Phone Companion
 Comment=Unified Android-Linux Companion
-Exec=python3 /home/abrar/.local/bin/phonebridge-gui
-Icon=phone
+Exec=phonebridge-gui
+Icon=phonebridge
 Terminal=false
 Categories=Utility;Network;
+Keywords=android;phone;sms;notifications;clipboard;file transfer;
+StartupNotify=true
 StartupWMClass=com.phonebridge.desktop
-

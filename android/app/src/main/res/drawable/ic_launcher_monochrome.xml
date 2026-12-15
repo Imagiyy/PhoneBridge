@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PhoneBridge mark: a vermilion taiko-bashi arch bridging a phone and a laptop. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.8" android:scaleY="0.8" android:translateX="10.8" android:translateY="14.8">
+        <path android:pathData="M25,50 Q54,14 83,50" android:strokeColor="#FFFFFFFF" android:strokeWidth="5.5" android:strokeLineCap="round"/>
+        <path android:pathData="M33,47 H43 A4,4 0 0 1 47,51 V74 A4,4 0 0 1 43,78 H33 A4,4 0 0 1 29,74 V51 A4,4 0 0 1 33,47 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"/>
+        <path android:pathData="M35,72.5 H41" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round"/>
+        <path android:pathData="M60.5,55 H76.5 A2.5,2.5 0 0 1 79,57.5 V67.5 A2.5,2.5 0 0 1 76.5,70 H60.5 A2.5,2.5 0 0 1 58,67.5 V57.5 A2.5,2.5 0 0 1 60.5,55 Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"/>
+        <path android:pathData="M54.5,76.5 H82.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"/>
+    </group>
+</vector>

@@ -1647,6 +1647,12 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         return True
 
     def refresh_all(self) -> None:
+        # Each refresh makes ~10 IPC calls (8 s timeout each). If phoned is slow, the
+        # 2.5 s tick would otherwise stack up worker threads; run at most one at a time.
+        if getattr(self, "_refresh_in_flight", False):
+            return
+        self._refresh_in_flight = True
+
         def worker() -> None:
             try:
                 devs_res = ipc_call({"cmd": "list_devices"})
@@ -1677,6 +1683,8 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
                 )
             except Exception:
                 pass
+            finally:
+                self._refresh_in_flight = False
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2473,6 +2481,8 @@ class PhoneBridgeApp(Adw.Application):
 
     def do_activate(self) -> None:
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        # Window/taskbar icon, installed to the hicolor theme by scripts/install-desktop.sh.
+        Gtk.Window.set_default_icon_name("phonebridge")
         provider = Gtk.CssProvider()
         provider.load_from_data(APP_CSS.encode("utf-8"))
         display = Gdk.Display.get_default()
