@@ -4,6 +4,15 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-16
+
+### Fixed
+- Added `Adw.HeaderBar` inside an `Adw.ToolbarView` in the desktop GUI so minimize, maximize, and close window buttons appear natively on Ubuntu/GNOME and other desktop environments.
+- Desktop GUI now auto-starts `phoned` (via `systemctl --user start phoned.service` or direct binary spawn) if the IPC socket is not running yet, and surfaces daemon-offline state clearly instead of hanging on QR generation.
+- `phoned` falls back to a `0600` keyfile (`~/.config/phonebridge/device_identity.key`) when `org.freedesktop.secrets` Secret Service is unavailable.
+- Debian package `postinst` enables `phoned.service` globally for user sessions (`systemctl --global enable phoned.service`).
+- `scripts/install-release.sh` and bundled `install.sh` check remote `.sha256` digests and file contents before downloading or overwriting unchanged files.
+
 ## [0.1.1] - 2026-12-16
 
 ### Added

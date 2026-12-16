@@ -67,28 +67,33 @@ Prebuilt **Desktop (Linux `x86_64` `.deb` & `.tar.gz`)** and **Mobile (Android `
 
 ### Desktop: One-Line Pull & Install (Any Linux `x86_64` Distro)
 
-Downloads the latest release tarball from GitHub, verifies its SHA-256 checksum, installs `phoned`, `phonectl`, and `phonebridge-gui` into `~/.local/bin`, registers desktop icons, and enables `phoned.service`:
+Downloads the latest release tarball from GitHub, verifies its SHA-256 checksum, installs `phoned`, `phonectl`, and `phonebridge-gui` into `~/.local/bin`, registers desktop icons, and enables `phoned.service`. Re-running it checks the `.sha256` digest first and **skips downloading or replacing files that have not changed**:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
 ```
 
-To install a specific version instead of `latest`, pass the tag:
+To install a specific version instead of `latest`, or force a reinstall:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.1
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.2
 ```
 
 ### Desktop: Ubuntu / Debian / Linux Mint / Pop!\_OS
 
 **Option A — `.deb` package (recommended on Ubuntu 24.04+ / Debian 13+):**
 
+Using `-z` with `curl` skips downloading the `.deb` if it is already present and unchanged on the server:
+
 ```sh
 TAG=$(curl -fsSL https://api.github.com/repos/Imagiyy/PhoneBridge/releases/latest | sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -n1)
 VER="${TAG#v}"
-curl -fLO "https://github.com/Imagiyy/PhoneBridge/releases/download/${TAG}/phonebridge_${VER}_amd64.deb"
-sudo apt update
-sudo apt install -y "./phonebridge_${VER}_amd64.deb"
+DEB="phonebridge_${VER}_amd64.deb"
+curl -fL ${DEB:+-z "$DEB"} -o "$DEB" "https://github.com/Imagiyy/PhoneBridge/releases/download/${TAG}/${DEB}"
+if [ "$(dpkg-query -W -f='${Version}' phonebridge 2>/dev/null || true)" != "$VER" ]; then
+  sudo apt update
+  sudo apt install -y "./${DEB}"
+fi
 systemctl --user enable --now phoned.service
 ```
 

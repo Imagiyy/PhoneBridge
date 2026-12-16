@@ -1,14 +1,29 @@
 #!/usr/bin/env bash
 # Pulls the latest (or specified) PhoneBridge desktop release from GitHub,
 # verifies its SHA-256 checksum, and installs it for the current user.
+# Skips downloading or reinstalling when files are already cached or unchanged.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.1
+#   curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.2
+#   FORCE=1 curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
 set -euo pipefail
 
 repo_slug="Imagiyy/PhoneBridge"
-requested_tag="${1:-${PHONEBRIDGE_VERSION:-}}"
+force="${FORCE:-0}"
+requested_tag=""
+
+for arg in "$@"; do
+    case "${arg}" in
+        --force|-f)
+            force=1
+            ;;
+        *)
+            requested_tag="${arg}"
+            ;;
+    esac
+done
+requested_tag="${requested_tag:-${PHONEBRIDGE_VERSION:-}}"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
     echo "error: PhoneBridge desktop releases only support Linux." >&2
@@ -26,9 +41,26 @@ download_file() {
     local url="$1"
     local dest="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl -fL --retry 3 --progress-bar -o "${dest}" "${url}"
+        if [[ -f "${dest}" ]]; then
+            curl -fL --retry 3 --progress-bar -z "${dest}" -o "${dest}" "${url}"
+        else
+            curl -fL --retry 3 --progress-bar -o "${dest}" "${url}"
+        fi
     elif command -v wget >/dev/null 2>&1; then
-        wget -q --show-progress -O "${dest}" "${url}"
+        wget -N -q --show-progress -O "${dest}" "${url}"
+    else
+        echo "error: either curl or wget is required." >&2
+        exit 1
+    fi
+}
+
+download_quiet() {
+    local url="$1"
+    local dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 -o "${dest}" "${url}"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "${dest}" "${url}"
     else
         echo "error: either curl or wget is required." >&2
         exit 1
@@ -60,9 +92,9 @@ resolve_latest_tag() {
 if [[ -n "${requested_tag}" ]]; then
     tag="v${requested_tag#v}"
 else
-    echo "==> Resolving latest PhoneBridge release from GitHub"
+    echo "==> Checking latest PhoneBridge release on GitHub"
     tag="$(resolve_latest_tag)" || {
-        echo "error: could not determine latest release tag. Pass a tag explicitly, e.g. v0.1.1." >&2
+        echo "error: could not determine latest release tag. Pass a tag explicitly, e.g. v0.1.2." >&2
         exit 1
     }
 fi
@@ -70,21 +102,43 @@ fi
 tarball="phonebridge-desktop-${tag}-linux-${arch}.tar.gz"
 base_url="https://github.com/${repo_slug}/releases/download/${tag}"
 
+bin_dir="${HOME}/.local/bin"
+data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/phonebridge"
+cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/phonebridge/${tag}"
+stamp_file="${data_dir}/installed-release.sha256"
+mkdir -p "${data_dir}" "${cache_dir}"
+
+sha_file="${cache_dir}/${tarball}.sha256"
+tar_file="${cache_dir}/${tarball}"
+
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
-echo "==> Downloading ${tarball} (${tag})"
-download_file "${base_url}/${tarball}" "${tmp_dir}/${tarball}"
-download_file "${base_url}/${tarball}.sha256" "${tmp_dir}/${tarball}.sha256"
+download_quiet "${base_url}/${tarball}.sha256" "${sha_file}"
 
-if command -v sha256sum >/dev/null 2>&1; then
-    echo "==> Verifying SHA-256 checksum"
-    (cd "${tmp_dir}" && sha256sum -c "${tarball}.sha256")
+if [[ "${force}" != "1" ]] \
+    && [[ -f "${stamp_file}" ]] \
+    && cmp -s "${sha_file}" "${stamp_file}" \
+    && [[ -x "${bin_dir}/phoned" && -x "${bin_dir}/phonectl" && -x "${bin_dir}/phonebridge-gui" ]]; then
+    echo "==> PhoneBridge ${tag} is already installed and up to date (nothing to download)."
+    exit 0
 fi
 
-echo "==> Extracting and installing"
-tar -C "${tmp_dir}" -xzf "${tmp_dir}/${tarball}"
+if [[ -f "${tar_file}" ]] && command -v sha256sum >/dev/null 2>&1 && (cd "${cache_dir}" && sha256sum -c --status "${tarball}.sha256"); then
+    echo "==> Using cached ${tarball} (${tag}, checksum verified)"
+else
+    echo "==> Downloading ${tarball} (${tag})"
+    download_file "${base_url}/${tarball}" "${tar_file}"
+    if command -v sha256sum >/dev/null 2>&1; then
+        echo "==> Verifying SHA-256 checksum"
+        (cd "${cache_dir}" && sha256sum -c "${tarball}.sha256")
+    fi
+fi
+
+echo "==> Extracting and installing changed files"
+tar -C "${tmp_dir}" -xzf "${tar_file}"
 "${tmp_dir}/phonebridge-desktop-${tag}-linux-${arch}/install.sh"
+cp -f "${sha_file}" "${stamp_file}"
 
 # Check runtime dependencies and give distro-specific install hints if missing.
 missing=()
@@ -131,4 +185,3 @@ if [[ ":${PATH}:" != *":${HOME}/.local/bin:"* ]]; then
     echo "Add ~/.local/bin to your PATH to run phonectl from a terminal:"
     echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
 fi
-

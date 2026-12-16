@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pathlib
+import shutil
 import socket
 import subprocess
 import sys
@@ -509,10 +510,70 @@ def downloads_dir() -> pathlib.Path:
     return p
 
 
-def ipc_call(payload: dict[str, Any]) -> dict[str, Any]:
+_daemon_start_lock = threading.Lock()
+_last_start_attempt = 0.0
+
+
+def _find_phoned_binary() -> str | None:
+    which = shutil.which("phoned")
+    if which:
+        return which
+    candidates = [
+        pathlib.Path(__file__).resolve().parent / "phoned",
+        pathlib.Path.home() / ".local" / "bin" / "phoned",
+        pathlib.Path("/usr/bin/phoned"),
+    ]
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def ensure_daemon_running() -> bool:
+    """Best-effort start of `phoned` via systemd user service or direct binary."""
+    global _last_start_attempt
     sock_path = default_socket_path()
-    if not sock_path.exists():
-        return {"type": "error", "message": "phoned is not running"}
+    with _daemon_start_lock:
+        now = time.monotonic()
+        if now - _last_start_attempt < 4.0:
+            return sock_path.exists()
+        _last_start_attempt = now
+
+        if shutil.which("systemctl"):
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "start", "phoned.service"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2.5,
+                    check=False,
+                )
+            except Exception:
+                pass
+            for _ in range(15):
+                if sock_path.exists():
+                    return True
+                time.sleep(0.1)
+
+        phoned_bin = _find_phoned_binary()
+        if phoned_bin:
+            try:
+                subprocess.Popen(
+                    [phoned_bin],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                for _ in range(25):
+                    if sock_path.exists():
+                        return True
+                    time.sleep(0.1)
+            except Exception:
+                pass
+        return sock_path.exists()
+
+
+def _ipc_roundtrip(sock_path: pathlib.Path, payload: dict[str, Any]) -> dict[str, Any]:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(8.0)
         sock.connect(str(sock_path))
@@ -527,6 +588,28 @@ def ipc_call(payload: dict[str, Any]) -> dict[str, Any]:
                 break
     line = bytes(buf).splitlines()[0].decode("utf-8") if buf else "{}"
     return json.loads(line)
+
+
+def ipc_call(payload: dict[str, Any], auto_start: bool = True) -> dict[str, Any]:
+    sock_path = default_socket_path()
+    if not sock_path.exists():
+        if auto_start and ensure_daemon_running():
+            try:
+                return _ipc_roundtrip(sock_path, payload)
+            except (OSError, json.JSONDecodeError) as exc:
+                return {"type": "error", "message": f"phoned unavailable: {exc}"}
+        return {"type": "error", "message": "phoned is not running"}
+    try:
+        return _ipc_roundtrip(sock_path, payload)
+    except ConnectionRefusedError as exc:
+        if auto_start and ensure_daemon_running():
+            try:
+                return _ipc_roundtrip(sock_path, payload)
+            except (OSError, json.JSONDecodeError) as retry_exc:
+                return {"type": "error", "message": f"phoned unavailable: {retry_exc}"}
+        return {"type": "error", "message": f"phoned is not running ({exc})"}
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"type": "error", "message": f"phoned IPC error: {exc}"}
 
 
 def short_id(ep: str) -> str:
@@ -730,9 +813,17 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self.selected_sms_address: str = ""
         self._updating_switches = False
         self._toast_timer: int = 0
+        self._daemon_error: str | None = None
+
+        header = Adw.HeaderBar()
+        header.add_css_class("flat")
+        header.set_show_title(False)
 
         overlay = Gtk.Overlay()
-        self.set_content(overlay)
+        toolbar_view = Adw.ToolbarView()
+        toolbar_view.add_top_bar(header)
+        toolbar_view.set_content(overlay)
+        self.set_content(toolbar_view)
 
         root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         overlay.set_child(root_box)
@@ -779,7 +870,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         sb.set_margin_bottom(0)
 
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        brand.set_margin_top(20)
+        brand.set_margin_top(12)
         brand.set_margin_bottom(18)
         brand.set_margin_start(16)
         brand.set_margin_end(16)
@@ -1603,7 +1694,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         clamp.set_tightening_threshold(800)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        box.set_margin_top(24)
+        box.set_margin_top(12)
         box.set_margin_bottom(24)
         box.set_margin_start(28)
         box.set_margin_end(28)
@@ -1712,12 +1803,21 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         sync_res: dict[str, Any] | None = None,
     ) -> None:
         self._sync_status = sync_res.get("status") if sync_res and sync_res.get("type") == "sync_status" else None
+        was_daemon_error = self._daemon_error is not None
         if devs_res.get("type") == "devices":
+            self._daemon_error = None
             self.devices = devs_res.get("devices", [])
+            if (was_daemon_error or not self.qr_rows) and self.stack.get_visible_child_name() == "devices":
+                self._generate_qr()
+        else:
+            self._daemon_error = devs_res.get("message", "phoned is not running")
         active_list = [d for d in self.devices if not d.get("revoked")]
         connected_count = sum(1 for d in active_list if d.get("connected"))
         noun = "phone" if connected_count == 1 else "phones"
-        self.sidebar_count_lbl.set_label(f"{connected_count} {noun} connected")
+        if self._daemon_error:
+            self.sidebar_count_lbl.set_label("Daemon offline")
+        else:
+            self.sidebar_count_lbl.set_label(f"{connected_count} {noun} connected")
 
         dev = self._active_device()
         self._update_status_pills(dev)
@@ -1729,6 +1829,12 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self._update_devices_page(dev)
 
     def _update_status_pills(self, dev: dict[str, Any] | None) -> None:
+        if self._daemon_error:
+            for pill in (self.ov_status_pill, self.act_status_pill, self.files_status_pill, self.calls_status_pill):
+                pill.set_label("● Daemon offline")
+                pill.remove_css_class("pb-pill-ok")
+                pill.add_css_class("pb-pill-off")
+            return
         if dev and dev.get("connected"):
             rtt = dev.get("last_rtt_ms")
             lk = dev.get("link_kind") or ""
@@ -1774,8 +1880,12 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
             self.ov_ep_val.set_label(short_id(dev["endpoint_id"]))
         else:
             self.battery_ring.update_state(None, False)
-            self.ov_dev_name.set_label("No paired phone")
-            self.ov_dev_sub.set_label("Click '+ Pair new phone' to connect")
+            if self._daemon_error:
+                self.ov_dev_name.set_label("Daemon not running")
+                self.ov_dev_sub.set_label(self._daemon_error)
+            else:
+                self.ov_dev_name.set_label("No paired phone")
+                self.ov_dev_sub.set_label("Click '+ Pair new phone' to connect")
             self.ov_latency_val.set_label("— ms")
             self.ov_route_val.set_label("Offline")
             self.ov_route_sub.set_label("Waiting for peer")

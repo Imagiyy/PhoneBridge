@@ -75,7 +75,10 @@ cat > "${stage_dir}/DEBIAN/postinst" <<'EOF'
 set -e
 gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null || true
 update-desktop-database -q /usr/share/applications 2>/dev/null || true
-echo "PhoneBridge installed. Enable the background daemon for your user with:"
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global enable phoned.service >/dev/null 2>&1 || true
+fi
+echo "PhoneBridge installed. Launch \"PhoneBridge\" from your app menu or run:"
 echo "  systemctl --user enable --now phoned.service"
 EOF
 chmod 0755 "${stage_dir}/DEBIAN/postinst"

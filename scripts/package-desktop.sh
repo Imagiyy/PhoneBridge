@@ -31,7 +31,8 @@ install -m 0755 "${repo}/scripts/uninstall-desktop.sh" "${stage_dir}/uninstall.s
 
 cat > "${stage_dir}/install.sh" <<'EOF'
 #!/usr/bin/env bash
-# Installs prebuilt PhoneBridge desktop binaries, GUI, icons, and phoned user service.
+# Installs prebuilt PhoneBridge desktop binaries, GUI, icons, and phoned user service,
+# skipping files that are already identical.
 set -euo pipefail
 
 bundle="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,27 +40,61 @@ bin_dir="${HOME}/.local/bin"
 data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}"
 unit_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 
+install_if_changed() {
+    local mode="$1"
+    local src="$2"
+    local dst="$3"
+    if [[ -e "${dst}" ]] && cmp -s "${src}" "${dst}"; then
+        chmod "${mode}" "${dst}" 2>/dev/null || true
+        return 1
+    fi
+    install -D -m "${mode}" "${src}" "${dst}"
+    return 0
+}
+
 echo "==> Installing binaries to ${bin_dir}"
 install -d "${bin_dir}"
-install -m 0755 "${bundle}/bin/phoned" "${bin_dir}/phoned"
-install -m 0755 "${bundle}/bin/phonectl" "${bin_dir}/phonectl"
-install -m 0755 "${bundle}/bin/phonebridge-gui" "${bin_dir}/phonebridge-gui"
+daemon_changed=0
+if install_if_changed 0755 "${bundle}/bin/phoned" "${bin_dir}/phoned"; then
+    daemon_changed=1
+fi
+install_if_changed 0755 "${bundle}/bin/phonectl" "${bin_dir}/phonectl" || true
+install_if_changed 0755 "${bundle}/bin/phonebridge-gui" "${bin_dir}/phonebridge-gui" || true
 
 echo "==> Installing desktop entry and icons"
 install -d "${data_dir}/applications"
+tmp_desktop="$(mktemp)"
 sed "s|^Exec=phonebridge-gui$|Exec=${bin_dir}/phonebridge-gui|" \
-    "${bundle}/desktop/phonebridge.desktop" > "${data_dir}/applications/phonebridge.desktop"
-(cd "${bundle}/desktop/icons" && find hicolor -type f) | while read -r icon; do
-    install -D -m 0644 "${bundle}/desktop/icons/${icon}" "${data_dir}/icons/${icon}"
-done
-gtk-update-icon-cache -q -t "${data_dir}/icons/hicolor" 2>/dev/null || true
-update-desktop-database -q "${data_dir}/applications" 2>/dev/null || true
+    "${bundle}/desktop/phonebridge.desktop" > "${tmp_desktop}"
+desktop_changed=0
+if install_if_changed 0644 "${tmp_desktop}" "${data_dir}/applications/phonebridge.desktop"; then
+    desktop_changed=1
+fi
+rm -f "${tmp_desktop}"
+
+icons_changed=0
+while IFS= read -r icon; do
+    if install_if_changed 0644 "${bundle}/desktop/icons/${icon}" "${data_dir}/icons/${icon}"; then
+        icons_changed=1
+    fi
+done < <(cd "${bundle}/desktop/icons" && find hicolor -type f)
+
+if ((icons_changed == 1)); then
+    gtk-update-icon-cache -q -t "${data_dir}/icons/hicolor" 2>/dev/null || true
+fi
+if ((desktop_changed == 1)); then
+    update-desktop-database -q "${data_dir}/applications" 2>/dev/null || true
+fi
 
 echo "==> Installing phoned user service"
-install -D -m 0644 "${bundle}/packaging/phoned.service" "${unit_dir}/phoned.service"
-systemctl --user daemon-reload
+if install_if_changed 0644 "${bundle}/packaging/phoned.service" "${unit_dir}/phoned.service"; then
+    daemon_changed=1
+    systemctl --user daemon-reload
+fi
 systemctl --user enable phoned.service >/dev/null
-systemctl --user restart phoned.service
+if ((daemon_changed == 1)) || ! systemctl --user is-active --quiet phoned.service; then
+    systemctl --user restart phoned.service
+fi
 
 echo "Done. Launch \"PhoneBridge\" from your app launcher (ensure ~/.local/bin is on PATH for phonectl)."
 EOF

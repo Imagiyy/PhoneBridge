@@ -22,9 +22,7 @@ use clap::Parser;
 use phonebridge_core::DeviceIdentity;
 use tracing_subscriber::EnvFilter;
 
-use crate::{
-    daemon::DaemonState, keystore::load_or_create_secret_service_identity, store::DeviceStore,
-};
+use crate::{daemon::DaemonState, keystore::load_or_create_identity, store::DeviceStore};
 
 #[derive(Debug, Parser)]
 #[command(name = "phoned", about = "PhoneBridge background daemon")]
@@ -97,7 +95,7 @@ async fn main() -> Result<()> {
     let identity = if args.ephemeral {
         DeviceIdentity::generate()
     } else {
-        load_or_create_secret_service_identity().await?
+        load_or_create_identity(&state_dir).await?
     };
 
     let store = Arc::new(DeviceStore::open(&state_dir)?);
