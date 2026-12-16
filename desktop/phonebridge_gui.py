@@ -16,13 +16,20 @@ import threading
 import time
 from typing import Any, Callable
 
-import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+
+try:
+    import cairo
+    gi.require_foreign("cairo")
+    _HAS_GI_CAIRO = True
+except Exception:
+    cairo = None  # type: ignore[assignment]
+    _HAS_GI_CAIRO = False
 
 
 APP_CSS = """
@@ -486,6 +493,31 @@ button.pb-nav-btn:focus-visible {
     outline: 2px solid #F2764A;
     outline-offset: 2px;
 }
+
+.pb-qr-card {
+    background-color: #FFFFFF;
+    border-radius: 12px;
+    padding: 8px;
+}
+
+.pb-qr-placeholder {
+    color: #404C61;
+    font-size: 12px;
+}
+
+.pb-batt-fallback {
+    border: 4px solid #EB471F;
+    border-radius: 999px;
+    background-color: #162933;
+}
+
+.pb-avatar-fallback {
+    border-radius: 999px;
+    background-color: #2B4C7D;
+    color: #F2F7FC;
+    font-weight: 700;
+    font-size: 14px;
+}
 """
 
 AVATAR_PALETTE = [
@@ -652,143 +684,194 @@ def format_route(link_kind: str | None, connected: bool) -> tuple[str, str]:
     return (link_kind or "Encrypted", "Peer-to-peer, encrypted")
 
 
-class BatteryRingWidget(Gtk.DrawingArea):
-    def __init__(self) -> None:
-        super().__init__()
-        self.level: int | None = None
-        self.charging: bool = False
-        self.set_content_width(92)
-        self.set_content_height(92)
-        self.set_draw_func(self._draw)
+if _HAS_GI_CAIRO:
 
-    def update_state(self, level: int | None, charging: bool) -> None:
-        self.level = level
-        self.charging = charging
-        self.queue_draw()
+    class BatteryRingWidget(Gtk.DrawingArea):
+        def __init__(self) -> None:
+            super().__init__()
+            self.level: int | None = None
+            self.charging: bool = False
+            self.set_content_width(92)
+            self.set_content_height(92)
+            self.set_draw_func(self._draw)
 
-    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
-        cx, cy = width / 2.0, height / 2.0
-        radius = min(width, height) / 2.0 - 7.0
+        def update_state(self, level: int | None, charging: bool) -> None:
+            self.level = level
+            self.charging = charging
+            self.queue_draw()
 
-        ctx.set_line_width(7.5)
-        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        def _draw(self, _area: Gtk.DrawingArea, ctx: Any, width: int, height: int) -> None:
+            cx, cy = width / 2.0, height / 2.0
+            radius = min(width, height) / 2.0 - 7.0
 
-        # Background track ring
-        ctx.set_source_rgb(0.227, 0.376, 0.455)  # #3A6074
-        ctx.arc(cx, cy, radius, 0, 2.0 * math.pi)
-        ctx.stroke()
+            ctx.set_line_width(7.5)
+            ctx.set_line_cap(cairo.LINE_CAP_ROUND)
 
-        # Progress arc starting from top
-        pct = max(0, min(100, self.level)) if self.level is not None else 0
-        if self.level is not None and pct > 0:
-            start = -math.pi / 2.0
-            end = start + (2.0 * math.pi * (pct / 100.0))
-            ctx.set_source_rgb(0.922, 0.278, 0.122)  # #EB471F
-            ctx.arc(cx, cy, radius, start, end)
+            # Background track ring
+            ctx.set_source_rgb(0.227, 0.376, 0.455)  # #3A6074
+            ctx.arc(cx, cy, radius, 0, 2.0 * math.pi)
             ctx.stroke()
 
-        # Center percentage text
-        pct_text = f"{pct}%" if self.level is not None else "—%"
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        ctx.set_font_size(17.5)
-        ext = ctx.text_extents(pct_text)
-        ctx.set_source_rgb(0.969, 0.945, 0.890)  # #F7F1E3
-        ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 2.0)
-        ctx.show_text(pct_text)
+            # Progress arc starting from top
+            pct = max(0, min(100, self.level)) if self.level is not None else 0
+            if self.level is not None and pct > 0:
+                start = -math.pi / 2.0
+                end = start + (2.0 * math.pi * (pct / 100.0))
+                ctx.set_source_rgb(0.922, 0.278, 0.122)  # #EB471F
+                ctx.arc(cx, cy, radius, start, end)
+                ctx.stroke()
 
-        # Sub-caption ("Charging" / "On battery" / "Unknown")
-        sub = (
-            "Charging"
-            if (self.level is not None and self.charging)
-            else ("On battery" if self.level is not None else "Unknown")
-        )
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        ctx.set_font_size(9.8)
-        sub_ext = ctx.text_extents(sub)
-        ctx.set_source_rgb(0.753, 0.788, 0.690)  # #C0C9B0
-        ctx.move_to(cx - sub_ext.width / 2.0 - sub_ext.x_bearing, cy + 13.0)
-        ctx.show_text(sub)
+            # Center percentage text
+            pct_text = f"{pct}%" if self.level is not None else "—%"
+            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            ctx.set_font_size(17.5)
+            ext = ctx.text_extents(pct_text)
+            ctx.set_source_rgb(0.969, 0.945, 0.890)  # #F7F1E3
+            ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 2.0)
+            ctx.show_text(pct_text)
 
-
-class AvatarBadge(Gtk.DrawingArea):
-    def __init__(self, app_name: str) -> None:
-        super().__init__()
-        self.app_name = app_name or "?"
-        self.set_content_width(36)
-        self.set_content_height(36)
-        self.set_valign(Gtk.Align.START)
-        self.set_draw_func(self._draw)
-
-    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
-        digest = hashlib.blake2b(self.app_name.encode("utf-8"), digest_size=1).digest()[0]
-        r, g, b = AVATAR_PALETTE[digest % len(AVATAR_PALETTE)]
-        cx, cy = width / 2.0, height / 2.0
-        ctx.set_source_rgb(r, g, b)
-        ctx.arc(cx, cy, min(width, height) / 2.0, 0, 2.0 * math.pi)
-        ctx.fill()
-
-        letter = self.app_name.strip()[:1].upper() or "?"
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        ctx.set_font_size(14.0)
-        ext = ctx.text_extents(letter)
-        ctx.set_source_rgb(0.95, 0.97, 0.99)
-        ctx.move_to(
-            cx - ext.width / 2.0 - ext.x_bearing,
-            cy - ext.height / 2.0 - ext.y_bearing,
-        )
-        ctx.show_text(letter)
+            # Sub-caption ("Charging" / "On battery" / "Unknown")
+            sub = (
+                "Charging"
+                if (self.level is not None and self.charging)
+                else ("On battery" if self.level is not None else "Unknown")
+            )
+            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            ctx.set_font_size(9.8)
+            sub_ext = ctx.text_extents(sub)
+            ctx.set_source_rgb(0.753, 0.788, 0.690)  # #C0C9B0
+            ctx.move_to(cx - sub_ext.width / 2.0 - sub_ext.x_bearing, cy + 13.0)
+            ctx.show_text(sub)
 
 
-class QrDrawingArea(Gtk.DrawingArea):
+    class AvatarBadge(Gtk.DrawingArea):
+        def __init__(self, app_name: str) -> None:
+            super().__init__()
+            self.app_name = app_name or "?"
+            self.set_content_width(36)
+            self.set_content_height(36)
+            self.set_valign(Gtk.Align.START)
+            self.set_draw_func(self._draw)
+
+        def _draw(self, _area: Gtk.DrawingArea, ctx: Any, width: int, height: int) -> None:
+            digest = hashlib.blake2b(self.app_name.encode("utf-8"), digest_size=1).digest()[0]
+            r, g, b = AVATAR_PALETTE[digest % len(AVATAR_PALETTE)]
+            cx, cy = width / 2.0, height / 2.0
+            ctx.set_source_rgb(r, g, b)
+            ctx.arc(cx, cy, min(width, height) / 2.0, 0, 2.0 * math.pi)
+            ctx.fill()
+
+            letter = self.app_name.strip()[:1].upper() or "?"
+            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            ctx.set_font_size(14.0)
+            ext = ctx.text_extents(letter)
+            ctx.set_source_rgb(0.95, 0.97, 0.99)
+            ctx.move_to(
+                cx - ext.width / 2.0 - ext.x_bearing,
+                cy - ext.height / 2.0 - ext.y_bearing,
+            )
+            ctx.show_text(letter)
+
+else:
+
+    class BatteryRingWidget(Gtk.Box):  # type: ignore[no-redef]
+        def __init__(self) -> None:
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            self.set_size_request(92, 92)
+            self.set_halign(Gtk.Align.CENTER)
+            self.set_valign(Gtk.Align.CENTER)
+            self.add_css_class("pb-batt-fallback")
+            self._pct = Gtk.Label(label="—%")
+            self._pct.add_css_class("pb-title-sm")
+            self._pct.set_vexpand(True)
+            self._pct.set_valign(Gtk.Align.END)
+            self._sub = Gtk.Label(label="Unknown")
+            self._sub.add_css_class("pb-muted")
+            self._sub.set_vexpand(True)
+            self._sub.set_valign(Gtk.Align.START)
+            self.append(self._pct)
+            self.append(self._sub)
+
+        def update_state(self, level: int | None, charging: bool) -> None:
+            pct = max(0, min(100, level)) if level is not None else 0
+            self._pct.set_label(f"{pct}%" if level is not None else "—%")
+            self._sub.set_label(
+                "Charging" if (level is not None and charging) else ("On battery" if level is not None else "Unknown")
+            )
+
+
+    class AvatarBadge(Gtk.Label):  # type: ignore[no-redef]
+        def __init__(self, app_name: str) -> None:
+            letter = (app_name or "?").strip()[:1].upper() or "?"
+            super().__init__(label=letter)
+            self.set_size_request(36, 36)
+            self.set_valign(Gtk.Align.START)
+            self.add_css_class("pb-avatar-fallback")
+
+
+class QrDrawingArea(Gtk.Box):
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.rows: list[str] = []
-        self.set_content_width(216)
-        self.set_content_height(216)
+        self.set_size_request(216, 216)
         self.set_halign(Gtk.Align.CENTER)
-        self.set_draw_func(self._draw)
+        self.set_valign(Gtk.Align.CENTER)
+        self.add_css_class("pb-qr-card")
+
+        self.picture = Gtk.Picture()
+        self.picture.set_size_request(200, 200)
+        self.picture.set_halign(Gtk.Align.CENTER)
+        self.picture.set_valign(Gtk.Align.CENTER)
+        self.picture.set_vexpand(True)
+        self.picture.set_visible(False)
+
+        self.placeholder = Gtk.Label(label="Generating QR...")
+        self.placeholder.add_css_class("pb-qr-placeholder")
+        self.placeholder.set_halign(Gtk.Align.CENTER)
+        self.placeholder.set_valign(Gtk.Align.CENTER)
+        self.placeholder.set_vexpand(True)
+
+        self.append(self.placeholder)
+        self.append(self.picture)
 
     def set_rows(self, rows: list[str]) -> None:
         self.rows = rows
-        self.queue_draw()
-
-    def _draw(self, _area: Gtk.DrawingArea, ctx: cairo.Context, width: int, height: int) -> None:
-        size = min(width, height)
-        ox = (width - size) / 2.0
-        oy = (height - size) / 2.0
-
-        # Rounded white card backing
-        rad = 12.0
-        ctx.new_sub_path()
-        ctx.arc(ox + size - rad, oy + rad, rad, -math.pi / 2.0, 0)
-        ctx.arc(ox + size - rad, oy + size - rad, rad, 0, math.pi / 2.0)
-        ctx.arc(ox + rad, oy + size - rad, rad, math.pi / 2.0, math.pi)
-        ctx.arc(ox + rad, oy + rad, rad, math.pi, 3.0 * math.pi / 2.0)
-        ctx.close_path()
-        ctx.set_source_rgb(1.0, 1.0, 1.0)
-        ctx.fill()
-
-        if not self.rows:
-            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-            ctx.set_font_size(11.5)
-            msg = "Generating QR..."
-            ext = ctx.text_extents(msg)
-            ctx.set_source_rgb(0.25, 0.30, 0.38)
-            ctx.move_to(ox + (size - ext.width) / 2.0, oy + size / 2.0 + 4.0)
-            ctx.show_text(msg)
+        if not rows:
+            self.picture.set_paintable(None)
+            self.picture.set_visible(False)
+            self.placeholder.set_visible(True)
             return
 
-        n = len(self.rows)
+        n = len(rows)
         quiet = 3
-        cell = size / (n + quiet * 2)
-        ctx.set_source_rgb(0.05, 0.07, 0.10)
-        for r, row in enumerate(self.rows):
+        grid = n + quiet * 2
+        cell = max(1, 220 // grid)
+        size = grid * cell
+
+        # Render a pure RGB bitmap via Gdk.MemoryTexture so QR display never depends on python3-gi-cairo.
+        buf = bytearray([255] * (size * size * 3))
+        dark = b"\x0d\x12\x1a"
+        stride = size * 3
+        for r, row in enumerate(rows):
+            y0 = (r + quiet) * cell
             for c, ch in enumerate(row):
                 if ch == "1":
-                    x = ox + (c + quiet) * cell
-                    y = oy + (r + quiet) * cell
-                    ctx.rectangle(x, y, cell + 0.35, cell + 0.35)
-        ctx.fill()
+                    x0 = (c + quiet) * cell
+                    dark_row = dark * cell
+                    for dy in range(cell):
+                        off = (y0 + dy) * stride + x0 * 3
+                        buf[off : off + cell * 3] = dark_row
+
+        tex = Gdk.MemoryTexture.new(
+            size,
+            size,
+            Gdk.MemoryFormat.R8G8B8,
+            GLib.Bytes.new(bytes(buf)),
+            stride,
+        )
+        self.picture.set_paintable(tex)
+        self.placeholder.set_visible(False)
+        self.picture.set_visible(True)
 
 
 class PhoneBridgeWindow(Adw.ApplicationWindow):

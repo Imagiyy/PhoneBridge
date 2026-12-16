@@ -4,6 +4,12 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-12-16
+
+### Fixed
+- Replaced Cairo `Gtk.DrawingArea` QR rendering with pure GTK 4 `Gdk.MemoryTexture` + `Gtk.Picture` so the pairing QR code renders reliably on Ubuntu and Linux systems even without `python3-gi-cairo`.
+- Added pure-GTK fallback rendering for `BatteryRingWidget` and `AvatarBadge` when `gi.require_foreign("cairo")` is unavailable, and updated `scripts/install-release.sh` to check `gi.require_foreign("cairo")`.
+
 ## [0.1.4] - 2026-12-16
 
 ### Fixed

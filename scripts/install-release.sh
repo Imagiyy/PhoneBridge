@@ -142,7 +142,7 @@ cp -f "${sha_file}" "${stamp_file}"
 
 # Check runtime dependencies and give distro-specific install hints if missing.
 missing=()
-if ! python3 -c 'import gi, cairo; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Gtk, Adw' 2>/dev/null; then
+if ! python3 -c 'import gi, cairo; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); gi.require_foreign("cairo"); from gi.repository import Gtk, Adw' 2>/dev/null; then
     missing+=("GTK 4 / libadwaita / PyGObject")
 fi
 command -v fusermount3 >/dev/null 2>&1 || missing+=("fuse3")

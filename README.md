@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/in
 To install a specific version instead of `latest`, or force a reinstall:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.4
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.5
 ```
 
 ### Desktop: Ubuntu / Debian / Linux Mint / Pop!\_OS
