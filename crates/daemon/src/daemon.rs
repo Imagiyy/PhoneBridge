@@ -130,8 +130,13 @@ impl DaemonState {
         let node = Arc::new(
             IrohNode::bind(identity.clone(), device_name.clone(), DeviceKind::Linux).await?,
         );
-        node.online().await;
-        info!(endpoint_id = %node.endpoint_id().fmt_short(), "iroh endpoint online");
+        // Do not block Unix IPC / pairing startup on relay discovery: offline RFCOMM
+        // pairing and QR generation only need the local endpoint ID.
+        let online_node = node.clone();
+        tokio::spawn(async move {
+            online_node.online().await;
+            info!(endpoint_id = %online_node.endpoint_id().fmt_short(), "iroh endpoint online");
+        });
 
         let dbus = DbusConnection::session().await.ok();
         let (notifications, notif_rx) = match NotificationBridge::connect().await {

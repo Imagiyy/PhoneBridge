@@ -801,6 +801,7 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self.devices: list[dict[str, Any]] = []
         self.selected_ep: str | None = None
         self.qr_rows: list[str] = []
+        self.qr_json: str = ""
         self._notif_fingerprint: list[tuple[Any, ...]] = []
         self._activity_fingerprint: list[tuple[Any, ...]] = []
         self._transfer_fingerprint: list[tuple[Any, ...]] = []
@@ -1676,6 +1677,19 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
         self.qr_caption.set_justify(Gtk.Justification.CENTER)
         qr_card.append(self.qr_caption)
 
+        qr_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        qr_actions.set_halign(Gtk.Align.CENTER)
+        self.qr_refresh_btn = Gtk.Button(label="New code")
+        self.qr_refresh_btn.add_css_class("pb-btn")
+        self.qr_refresh_btn.connect("clicked", lambda _b: self._generate_qr())
+        self.qr_copy_btn = Gtk.Button(label="Copy code")
+        self.qr_copy_btn.add_css_class("pb-btn")
+        self.qr_copy_btn.set_sensitive(False)
+        self.qr_copy_btn.connect("clicked", self._on_copy_qr_json)
+        qr_actions.append(self.qr_refresh_btn)
+        qr_actions.append(self.qr_copy_btn)
+        qr_card.append(qr_actions)
+
         cols.append(qr_card)
         inner.append(cols)
         return page
@@ -2412,18 +2426,31 @@ class PhoneBridgeWindow(Adw.ApplicationWindow):
 
     def _generate_qr(self) -> None:
         self.qr_caption.set_label("Generating single-use QR (2 min)...")
+        self.qr_copy_btn.set_sensitive(False)
 
         def done(res: dict[str, Any]) -> None:
             if res.get("type") == "pair_offer":
                 self.qr_rows = res.get("qr_rows", [])
+                self.qr_json = res.get("qr_json", "")
                 self.qr_area.set_rows(self.qr_rows)
+                self.qr_copy_btn.set_sensitive(bool(self.qr_json))
                 self.qr_caption.set_label(
-                    "Scan this code with the\nPhoneBridge app on your phone."
+                    "Scan this code or click Copy code\nand paste it in the Android app."
                 )
             else:
+                self.qr_json = ""
+                self.qr_copy_btn.set_sensitive(False)
                 self.qr_caption.set_label(res.get("message", "Unable to start pairing"))
 
         self._run_ipc({"cmd": "pair_start"}, done)
+
+    def _on_copy_qr_json(self, _btn: Gtk.Button) -> None:
+        if not self.qr_json:
+            return
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(self.qr_json)
+            self._show_toast("Copied single-use pairing code")
 
     def _do_ping(self) -> None:
         self._run_ipc(

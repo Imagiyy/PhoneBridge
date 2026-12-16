@@ -581,6 +581,7 @@ fun PhoneBridgeApp(
                         val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                         if (hasCam) showScanner = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
                     },
+                    onPasteQr = { showPasteDialog = true },
                     onPing = { id ->
                         feedback = "Pinging..."
                         PhoneBridgeService.pingPeer(id) { res ->
@@ -1973,6 +1974,7 @@ private fun RemoteTab(
 private fun DevicesTab(
     state: BridgeUiState,
     onScanQr: () -> Unit,
+    onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
     onRevoke: (PeerInfo) -> Unit,
     onToggleCap: (String, String, Boolean) -> Unit,
@@ -1986,7 +1988,10 @@ private fun DevicesTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Devices", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BridgePalette.Ink)
-                AccentButton("+ Pair new PC", onClick = onScanQr)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SubtleButton("Paste", onClick = onPasteQr)
+                    AccentButton("+ Pair QR", onClick = onScanQr)
+                }
             }
         }
 
@@ -1996,7 +2001,7 @@ private fun DevicesTab(
                     Text("No paired devices yet.", color = BridgePalette.Ink, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Tap '+ Pair new PC' to scan the QR code shown in PhoneBridge Desktop.",
+                        "Tap '+ Pair QR' to scan the QR code, or 'Paste' to enter the pairing code from PhoneBridge Desktop.",
                         color = BridgePalette.MutedInk,
                         fontSize = 12.5.sp,
                     )

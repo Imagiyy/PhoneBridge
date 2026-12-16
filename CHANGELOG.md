@@ -4,6 +4,12 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-16
+
+### Fixed
+- Do not block `phoned` Unix IPC socket startup on `iroh` relay discovery (`node.online()` now runs asynchronously in the background), so QR and pairing code generation work immediately even offline or behind restrictive networks.
+- Added **Copy code** and **New code** buttons to the desktop GUI pairing card and a **Paste** button to the Android **Devices** tab for pairing without a camera.
+
 ## [0.1.3] - 2026-12-16
 
 ### Changed
