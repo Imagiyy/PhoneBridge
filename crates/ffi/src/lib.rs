@@ -122,6 +122,7 @@ pub struct PeerInfo {
     pub name: String,
     pub paired_at_unix_ms: u64,
     pub revoked: bool,
+    pub active: bool,
     pub connected: bool,
     pub link_kind: String,
     pub capabilities: CapabilityState,
@@ -274,17 +275,46 @@ pub fn generate_identity_blob() -> Vec<u8> {
 
 struct FilePeerStore {
     path: PathBuf,
+    active_peer_path: PathBuf,
     devices: std::sync::RwLock<HashMap<String, PairedDevice>>,
+    active_peer: std::sync::RwLock<Option<String>>,
 }
 
 impl FilePeerStore {
+    fn resolve_active_id(
+        map: &HashMap<String, PairedDevice>,
+        preferred: Option<&str>,
+    ) -> Option<String> {
+        if let Some(id) = preferred
+            && map.get(id).is_some_and(|d| !d.revoked)
+        {
+            return Some(id.to_string());
+        }
+        map.values()
+            .filter(|d| !d.revoked)
+            .max_by_key(|d| d.paired_at_unix_ms)
+            .map(|d| d.endpoint_id.clone())
+    }
+
+    fn persist_active_id(&self, active_id: Option<&str>) {
+        match active_id {
+            Some(id) => {
+                let _ = fs::write(&self.active_peer_path, id);
+            }
+            None => {
+                let _ = fs::remove_file(&self.active_peer_path);
+            }
+        }
+    }
+
     fn open(state_dir: &str) -> Result<Self, FfiError> {
         let dir = PathBuf::from(state_dir);
         fs::create_dir_all(&dir).map_err(|e| FfiError::Msg {
             msg: format!("create state dir: {e}"),
         })?;
         let path = dir.join("peers.json");
-        let map = if path.exists() {
+        let active_peer_path = dir.join("active_peer.txt");
+        let map: HashMap<String, PairedDevice> = if path.exists() {
             let raw = fs::read_to_string(&path).map_err(|e| FfiError::Msg {
                 msg: format!("read peers.json: {e}"),
             })?;
@@ -295,10 +325,21 @@ impl FilePeerStore {
         } else {
             HashMap::new()
         };
-        Ok(Self {
+        let saved_active = fs::read_to_string(&active_peer_path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let resolved_active = Self::resolve_active_id(&map, saved_active.as_deref());
+        let store = Self {
             path,
+            active_peer_path,
             devices: std::sync::RwLock::new(map),
-        })
+            active_peer: std::sync::RwLock::new(resolved_active.clone()),
+        };
+        if resolved_active != saved_active {
+            store.persist_active_id(resolved_active.as_deref());
+        }
+        Ok(store)
     }
 
     fn persist_locked(&self, map: &HashMap<String, PairedDevice>) -> Result<(), FfiError> {
@@ -312,9 +353,15 @@ impl FilePeerStore {
     }
 
     fn upsert(&self, device: PairedDevice) -> Result<(), FfiError> {
-        let mut guard = self.devices.write().expect("peers lock");
-        guard.insert(device.endpoint_id.clone(), device);
-        self.persist_locked(&guard)
+        let id = device.endpoint_id.clone();
+        {
+            let mut guard = self.devices.write().expect("peers lock");
+            guard.insert(id.clone(), device);
+            self.persist_locked(&guard)?;
+        }
+        *self.active_peer.write().expect("active peer lock") = Some(id.clone());
+        self.persist_active_id(Some(&id));
+        Ok(())
     }
 
     fn list(&self) -> Vec<PairedDevice> {
@@ -334,11 +381,44 @@ impl FilePeerStore {
             .cloned()
     }
 
+    fn active_peer_id(&self) -> Option<String> {
+        let guard = self.devices.read().expect("peers lock");
+        let cur = self.active_peer.read().expect("active peer lock").clone();
+        Self::resolve_active_id(&guard, cur.as_deref())
+    }
+
+    fn active_endpoint_id(&self) -> Option<EndpointId> {
+        self.active_peer_id()?.parse::<EndpointId>().ok()
+    }
+
+    fn set_active_peer(&self, endpoint_id: &str) -> Result<(), FfiError> {
+        let guard = self.devices.read().expect("peers lock");
+        let Some(dev) = guard.get(endpoint_id) else {
+            return Err(FfiError::Msg {
+                msg: format!("unknown peer {endpoint_id}"),
+            });
+        };
+        if dev.revoked {
+            return Err(FfiError::Msg {
+                msg: format!("peer {endpoint_id} is revoked"),
+            });
+        }
+        *self.active_peer.write().expect("active peer lock") = Some(endpoint_id.to_string());
+        self.persist_active_id(Some(endpoint_id));
+        Ok(())
+    }
+
     fn revoke(&self, endpoint_id: &str) -> Result<bool, FfiError> {
         let mut guard = self.devices.write().expect("peers lock");
         if let Some(dev) = guard.get_mut(endpoint_id) {
             dev.revoked = true;
             self.persist_locked(&guard)?;
+            let mut active = self.active_peer.write().expect("active peer lock");
+            if active.as_deref() == Some(endpoint_id) {
+                let next = Self::resolve_active_id(&guard, None);
+                *active = next.clone();
+                self.persist_active_id(next.as_deref());
+            }
             Ok(true)
         } else {
             Ok(false)
@@ -777,6 +857,10 @@ impl NodeInner {
         while let Some(res) = self.node.accept_next(&*self.store, None).await {
             match res {
                 Ok(AcceptedConnection::Trusted(link)) => {
+                    if self.store.active_endpoint_id() != Some(link.remote_id()) {
+                        link.close("another laptop is active").await;
+                        continue;
+                    }
                     self.install_link(link).await;
                 }
                 Ok(AcceptedConnection::NewlyPaired { .. }) => {}
@@ -792,61 +876,83 @@ impl NodeInner {
         loop {
             tokio::time::sleep(Duration::from_secs(backoff)).await;
             tick = tick.wrapping_add(1);
-            let devs = self.store.list();
-            let mut any_disconnected = false;
-            for dev in devs.into_iter().filter(|d| !d.revoked) {
-                let Ok(peer_id) = dev.parsed_endpoint_id() else {
+            let active_id = self.store.active_endpoint_id();
+            let stale: Vec<Arc<dyn Link>> = {
+                let mut guard = self.peers.write().await;
+                let remove_keys: Vec<EndpointId> = guard
+                    .keys()
+                    .copied()
+                    .filter(|id| Some(*id) != active_id)
+                    .collect();
+                remove_keys
+                    .into_iter()
+                    .filter_map(|id| guard.remove(&id).map(|p| p.link))
+                    .collect()
+            };
+            for link in stale {
+                link.close("switched active laptop").await;
+            }
+            let Some(peer_id) = active_id else {
+                backoff = 4;
+                continue;
+            };
+            let current_kind = self
+                .peers
+                .read()
+                .await
+                .get(&peer_id)
+                .filter(|p| p.link.is_alive())
+                .map(|p| p.link.kind());
+            match current_kind {
+                Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => {
+                    backoff = 4;
                     continue;
-                };
-                let current_kind = self
-                    .peers
-                    .read()
-                    .await
-                    .get(&peer_id)
-                    .filter(|p| p.link.is_alive())
-                    .map(|p| p.link.kind());
-                match current_kind {
-                    Some(LinkKind::IrohDirect) | Some(LinkKind::IrohRelay) => continue,
-                    Some(LinkKind::BluetoothRfcomm) => {
-                        if !tick.is_multiple_of(4) {
-                            continue;
-                        }
-                    }
-                    _ => {
-                        any_disconnected = true;
-                    }
                 }
-                if let Ok(Ok(link)) =
-                    tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
-                        .await
-                {
+                Some(LinkKind::BluetoothRfcomm) if !tick.is_multiple_of(4) => continue,
+                _ => {}
+            }
+            if let Ok(Ok(link)) =
+                tokio::time::timeout(Duration::from_secs(6), self.node.connect_trusted(peer_id))
+                    .await
+            {
+                if self.store.active_endpoint_id() == Some(peer_id) {
                     self.install_link(link).await;
                     backoff = 2;
+                } else {
+                    link.close("switched active laptop").await;
                 }
-            }
-            backoff = if any_disconnected {
-                (backoff * 2).min(20)
             } else {
-                4
-            };
+                backoff = (backoff * 2).min(20);
+            }
         }
     }
 
     async fn install_link(self: &Arc<Self>, link: Arc<dyn Link>) {
         let peer_id = link.remote_id();
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
-        let old = {
+        let displaced: Vec<Arc<dyn Link>> = {
             let mut guard = self.peers.write().await;
-            guard.insert(
+            let mut to_close = Vec::new();
+            let other_keys: Vec<EndpointId> =
+                guard.keys().copied().filter(|id| *id != peer_id).collect();
+            for other in other_keys {
+                if let Some(prev) = guard.remove(&other) {
+                    to_close.push(prev.link);
+                }
+            }
+            if let Some(prev) = guard.insert(
                 peer_id,
                 LivePeer {
                     link: link.clone(),
                     generation,
                 },
-            )
+            ) {
+                to_close.push(prev.link);
+            }
+            to_close
         };
-        if let Some(prev) = old {
-            prev.link.close("replaced").await;
+        for prev in displaced {
+            prev.close("replaced").await;
         }
         let inner = self.clone();
         tokio::spawn(async move {
@@ -1586,7 +1692,7 @@ pub struct PhoneBridgeCore {
     store: Arc<FilePeerStore>,
     downloads_dir: PathBuf,
     inner: std::sync::Mutex<Option<Arc<NodeInner>>>,
-    online: AtomicBool,
+    online: Arc<AtomicBool>,
 }
 
 #[uniffi::export]
@@ -1613,7 +1719,7 @@ impl PhoneBridgeCore {
             store,
             downloads_dir: PathBuf::from(downloads_dir),
             inner: std::sync::Mutex::new(None),
-            online: AtomicBool::new(false),
+            online: Arc::new(AtomicBool::new(false)),
         }))
     }
 
@@ -1633,6 +1739,7 @@ impl PhoneBridgeCore {
         let name = self.device_name.clone();
         let store = self.store.clone();
         let downloads_dir = self.downloads_dir.clone();
+        let online_flag = self.online.clone();
 
         let inner = self.rt.block_on(async move {
             let device_id = identity.endpoint_id().to_string();
@@ -1646,7 +1753,11 @@ impl PhoneBridgeCore {
                 &device_id,
             )?));
             let node = Arc::new(IrohNode::bind(identity, name.clone(), DeviceKind::Android).await?);
-            node.online().await;
+            let online_node = node.clone();
+            tokio::spawn(async move {
+                online_node.online().await;
+                online_flag.store(true, Ordering::Relaxed);
+            });
             let inner = Arc::new(NodeInner {
                 node,
                 store,
@@ -1678,7 +1789,6 @@ impl PhoneBridgeCore {
         })?;
 
         *self.inner.lock().expect("inner lock") = Some(inner);
-        self.online.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -1704,6 +1814,7 @@ impl PhoneBridgeCore {
             name: device.name,
             paired_at_unix_ms: device.paired_at_unix_ms,
             revoked: device.revoked,
+            active: true,
             connected: link.is_alive(),
             link_kind: format!("{:?}", link.kind()),
             capabilities: CapabilityState::from(&device.capabilities),
@@ -1723,6 +1834,11 @@ impl PhoneBridgeCore {
         let peer_id: EndpointId = peer_endpoint_id
             .parse()
             .map_err(|e: iroh::KeyParsingError| FfiError::Msg { msg: e.to_string() })?;
+        if inner.store.active_endpoint_id() != Some(peer_id) {
+            return Err(FfiError::Msg {
+                msg: "peer is not the active laptop".into(),
+            });
+        }
         let dev = inner
             .store
             .get(&peer_endpoint_id)
@@ -2492,9 +2608,70 @@ impl PhoneBridgeCore {
         })
     }
 
+    pub fn active_peer(&self) -> Option<String> {
+        self.store.active_peer_id()
+    }
+
+    pub fn set_active_peer(&self, endpoint_id: String) -> Result<(), FfiError> {
+        self.store.set_active_peer(&endpoint_id)?;
+        let target: EndpointId = endpoint_id
+            .parse()
+            .map_err(|e: iroh::KeyParsingError| FfiError::Msg { msg: e.to_string() })?;
+        if let Some(inner) = self.inner.lock().expect("inner lock").clone() {
+            *inner.remote_commands.write().expect("cmds lock") = Vec::new();
+            let target_id_str = endpoint_id.clone();
+            let rt_inner = inner.clone();
+            self.rt.block_on(async move {
+                let to_close: Vec<Arc<dyn Link>> = {
+                    let mut guard = rt_inner.peers.write().await;
+                    let other_keys: Vec<EndpointId> =
+                        guard.keys().copied().filter(|id| *id != target).collect();
+                    other_keys
+                        .into_iter()
+                        .filter_map(|id| guard.remove(&id).map(|p| p.link))
+                        .collect()
+                };
+                for link in to_close {
+                    link.close("switched active laptop").await;
+                }
+            });
+            let bg = inner;
+            self.rt.spawn(async move {
+                if let Ok(link) = bg.get_or_connect(target).await
+                    && bg
+                        .store
+                        .get(&target_id_str)
+                        .is_some_and(|d| d.capabilities.remote_commands)
+                {
+                    let id = bg.next_msg_id.fetch_add(1, Ordering::Relaxed);
+                    let env = Envelope {
+                        version: PROTOCOL_VERSION,
+                        id,
+                        reply_to: 0,
+                        body: Some(Body::RemoteCommandExec(RemoteCommandExec {
+                            command_id: "__list__".into(),
+                        })),
+                    };
+                    let _ = link.send_envelope(&env).await;
+                }
+            });
+        }
+        Ok(())
+    }
+
     pub fn list_peers(&self) -> Vec<PeerInfo> {
         let maybe_inner = self.inner.lock().expect("inner lock").clone();
-        let devs = self.store.list();
+        let active_id = self.store.active_peer_id();
+        let mut devs = self.store.list();
+        devs.sort_by(|a, b| {
+            let a_act = active_id.as_deref() == Some(a.endpoint_id.as_str());
+            let b_act = active_id.as_deref() == Some(b.endpoint_id.as_str());
+            b_act
+                .cmp(&a_act)
+                .then(a.revoked.cmp(&b.revoked))
+                .then(b.paired_at_unix_ms.cmp(&a.paired_at_unix_ms))
+                .then(a.endpoint_id.cmp(&b.endpoint_id))
+        });
         self.rt.block_on(async move {
             let live_map = match maybe_inner {
                 Some(ref inner) => Some(inner.peers.read().await),
@@ -2507,11 +2684,13 @@ impl PhoneBridgeCore {
                         .ok()
                         .and_then(|id| live_map.as_ref().and_then(|m| m.get(&id)))
                         .filter(|p| p.link.is_alive());
+                    let is_active = active_id.as_deref() == Some(d.endpoint_id.as_str());
                     PeerInfo {
                         endpoint_id: d.endpoint_id,
                         name: d.name,
                         paired_at_unix_ms: d.paired_at_unix_ms,
                         revoked: d.revoked,
+                        active: is_active,
                         connected: live.is_some(),
                         link_kind: live
                             .map(|p| format!("{:?}", p.link.kind()))
@@ -2534,7 +2713,8 @@ impl PhoneBridgeCore {
             && let Ok(parsed) = endpoint_id.parse::<EndpointId>()
         {
             self.rt.block_on(async move {
-                if let Some(live) = inner.peers.write().await.remove(&parsed) {
+                let removed = inner.peers.write().await.remove(&parsed);
+                if let Some(live) = removed {
                     live.link.close("revoked").await;
                 }
             });
@@ -2606,19 +2786,55 @@ fn resolve_peer(store: &FilePeerStore, explicit: Option<String>) -> Result<Endpo
         Some(id) => id
             .parse::<EndpointId>()
             .map_err(|e| FfiError::Msg { msg: e.to_string() }),
-        None => {
-            let active: Vec<_> = store.list().into_iter().filter(|d| !d.revoked).collect();
-            match active.len() {
-                1 => active[0]
-                    .parsed_endpoint_id()
-                    .map_err(|e| FfiError::Msg { msg: e.to_string() }),
-                0 => Err(FfiError::Msg {
-                    msg: "no paired devices".into(),
-                }),
-                n => Err(FfiError::Msg {
-                    msg: format!("{n} paired devices; specify endpoint_id"),
-                }),
-            }
+        None => store.active_endpoint_id().ok_or_else(|| FfiError::Msg {
+            msg: "no active paired devices".into(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phonebridge_core::DeviceIdentity;
+
+    fn make_device(id: EndpointId, name: &str, paired_at: u64) -> PairedDevice {
+        PairedDevice {
+            endpoint_id: id.to_string(),
+            name: name.into(),
+            kind: DeviceKind::Linux.into(),
+            x25519_pub: [0u8; 32],
+            paired_at_unix_ms: paired_at,
+            revoked: false,
+            capabilities: Capabilities::default(),
         }
+    }
+
+    #[test]
+    fn single_active_peer_selection_persists_and_resolves() {
+        let dir = std::env::temp_dir().join(format!("pb-ffi-test-{}", now_unix_ms()));
+        let store = FilePeerStore::open(dir.to_str().unwrap()).unwrap();
+
+        let a = DeviceIdentity::generate().endpoint_id();
+        let b = DeviceIdentity::generate().endpoint_id();
+        store.upsert(make_device(a, "Laptop A", 100)).unwrap();
+        assert_eq!(store.active_endpoint_id(), Some(a));
+
+        // Pairing a second laptop switches active to B; resolve_peer(None) picks B.
+        store.upsert(make_device(b, "Laptop B", 200)).unwrap();
+        assert_eq!(store.active_endpoint_id(), Some(b));
+        assert_eq!(resolve_peer(&store, None).unwrap(), b);
+
+        // User can switch back to A, and it persists across reopen.
+        store.set_active_peer(&a.to_string()).unwrap();
+        drop(store);
+        let reopened = FilePeerStore::open(dir.to_str().unwrap()).unwrap();
+        assert_eq!(reopened.active_endpoint_id(), Some(a));
+        assert_eq!(resolve_peer(&reopened, None).unwrap(), a);
+
+        // Revoking active A falls back to B.
+        assert!(reopened.revoke(&a.to_string()).unwrap());
+        assert_eq!(reopened.active_endpoint_id(), Some(b));
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

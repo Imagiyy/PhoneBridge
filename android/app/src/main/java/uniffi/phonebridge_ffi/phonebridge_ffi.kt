@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_phonebridge_ffi_checksum_func_generate_identity_blob(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_active_peer(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_attach_rfcomm_fd(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_desktop_media(
@@ -803,6 +805,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads(
     ): Int
+    external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_active_peer(
+    ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_audio_routing(
     ): Int
     external fun uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_capability(
@@ -840,6 +844,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_constructor_phonebridgecore_new(`secretBlob`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`stateDir`: RustBuffer.ByValue,`downloadsDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_active_peer(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_attach_rfcomm_fd(`ptr`: Long,`peerEndpointId`: RustBuffer.ByValue,`rawFd`: Int,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_desktop_media(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -907,6 +913,8 @@ internal object UniffiLib {
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_result(`ptr`: Long,`requestId`: RustBuffer.ByValue,`ok`: Byte,`message`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_send_sms_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_active_peer(`ptr`: Long,`endpointId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_audio_routing(`ptr`: Long,`endpointId`: RustBuffer.ByValue,`stream`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1040,6 +1048,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_phonebridge_ffi_checksum_func_generate_identity_blob() and 0xFFFF) != 60209) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_active_peer() and 0xFFFF) != 23522) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_attach_rfcomm_fd() and 0xFFFF) != 26416) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1140,6 +1151,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_send_sms_threads() and 0xFFFF) != 2804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_active_peer() and 0xFFFF) != 57503) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_phonebridge_ffi_checksum_method_phonebridgecore_set_audio_routing() and 0xFFFF) != 39990) {
@@ -1626,6 +1640,8 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 public interface PhoneBridgeCoreInterface {
     
+    fun `activePeer`(): kotlin.String?
+    
     /**
      * Attaches an already-connected Bluetooth RFCOMM socketpair fd (owned by Rust on call),
      * runs the `Noise_IK` handshake as initiator against `peer_endpoint_id`, and installs the Link.
@@ -1709,6 +1725,8 @@ public interface PhoneBridgeCoreInterface {
     fun `sendSmsResult`(`requestId`: kotlin.String, `ok`: kotlin.Boolean, `message`: kotlin.String)
     
     fun `sendSmsThreads`(`threads`: List<SmsThreadItem>)
+    
+    fun `setActivePeer`(`endpointId`: kotlin.String)
     
     fun `setAudioRouting`(`endpointId`: kotlin.String?, `stream`: kotlin.String, `target`: kotlin.String)
     
@@ -1838,6 +1856,19 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
             }
         }
     }
+
+    override fun `activePeer`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_active_peer(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -2356,6 +2387,20 @@ open class PhoneBridgeCore: Disposable, AutoCloseable, PhoneBridgeCoreInterface
     
 
     
+    @Throws(FfiException::class)override fun `setActivePeer`(`endpointId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_phonebridge_ffi_fn_method_phonebridgecore_set_active_peer(
+        it,
+        
+        FfiConverterString.lower(`endpointId`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(FfiException::class)override fun `setAudioRouting`(`endpointId`: kotlin.String?, `stream`: kotlin.String, `target`: kotlin.String)
         = 
     callWithHandle {
@@ -2640,6 +2685,8 @@ data class PeerInfo (
     , 
     var `revoked`: kotlin.Boolean
     , 
+    var `active`: kotlin.Boolean
+    , 
     var `connected`: kotlin.Boolean
     , 
     var `linkKind`: kotlin.String
@@ -2666,6 +2713,7 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeCapabilityState.read(buf),
         )
@@ -2676,6 +2724,7 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterULong.allocationSize(value.`pairedAtUnixMs`) +
             FfiConverterBoolean.allocationSize(value.`revoked`) +
+            FfiConverterBoolean.allocationSize(value.`active`) +
             FfiConverterBoolean.allocationSize(value.`connected`) +
             FfiConverterString.allocationSize(value.`linkKind`) +
             FfiConverterTypeCapabilityState.allocationSize(value.`capabilities`)
@@ -2686,6 +2735,7 @@ public object FfiConverterTypePeerInfo: FfiConverterRustBuffer<PeerInfo> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterULong.write(value.`pairedAtUnixMs`, buf)
             FfiConverterBoolean.write(value.`revoked`, buf)
+            FfiConverterBoolean.write(value.`active`, buf)
             FfiConverterBoolean.write(value.`connected`, buf)
             FfiConverterString.write(value.`linkKind`, buf)
             FfiConverterTypeCapabilityState.write(value.`capabilities`, buf)

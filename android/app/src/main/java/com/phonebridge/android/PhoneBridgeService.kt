@@ -159,6 +159,15 @@ class PhoneBridgeService : Service() {
             }
         }
 
+        fun setActivePeer(endpointId: String, onDone: (Result<Unit>) -> Unit) {
+            val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
+            CoroutineScope(Dispatchers.IO).launch {
+                val res = runCatching { core.setActivePeer(endpointId) }
+                refreshState()
+                onDone(res)
+            }
+        }
+
         fun setCapability(endpointId: String, capability: String, enabled: Boolean, onDone: (Result<Unit>) -> Unit) {
             val core = coreInstance ?: return onDone(Result.failure(IllegalStateException("Not started")))
             CoroutineScope(Dispatchers.IO).launch {
@@ -497,7 +506,7 @@ class PhoneBridgeService : Service() {
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         scope.launch {
-            if (_uiState.value.peers.any { !it.revoked && it.capabilities.clipboard }) {
+            if (_uiState.value.peers.any { !it.revoked && it.active && it.capabilities.clipboard }) {
                 syncClipboardNow(applicationContext)
             }
         }
@@ -655,9 +664,9 @@ class PhoneBridgeService : Service() {
                         }
                     }
                     if (tick % 16 == 6) {
-                        val st = _uiState.value
-                        if (st.peers.any { !it.revoked && !it.connected }) {
-                            RfcommTransport.tryConnectOfflinePeers(applicationContext, core, st.peers)
+                        val activeOffline = _uiState.value.peers.filter { !it.revoked && it.active && !it.connected }
+                        if (activeOffline.isNotEmpty()) {
+                            RfcommTransport.tryConnectOfflinePeers(applicationContext, core, activeOffline)
                         }
                     }
                     if (tick % 240 == 0) {

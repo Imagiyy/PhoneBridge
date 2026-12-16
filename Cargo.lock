@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "phonebridge-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "clap",
@@ -2808,7 +2808,7 @@ dependencies = [
 
 [[package]]
 name = "phonebridge-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2836,7 +2836,7 @@ dependencies = [
 
 [[package]]
 name = "phonebridge-daemon"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "phonebridge-ffi"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "phonebridge-sync"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "blake3",

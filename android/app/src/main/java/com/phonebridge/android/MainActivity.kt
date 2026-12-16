@@ -224,7 +224,8 @@ fun PhoneBridgeApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    val activePeer = state.peers.firstOrNull { !it.revoked }
+    val activePeer = state.peers.firstOrNull { !it.revoked && it.active }
+        ?: state.peers.firstOrNull { !it.revoked }
 
     if (sharedUri != null) {
         tab = 2
@@ -592,6 +593,15 @@ fun PhoneBridgeApp(
                         }
                     },
                     onRevoke = { peer -> revokeTarget = peer },
+                    onSetActive = { peer ->
+                        feedback = "Switching to ${peer.name}..."
+                        PhoneBridgeService.setActivePeer(peer.endpointId) { res ->
+                            feedback = res.fold(
+                                onSuccess = { "Active PC set to ${peer.name}" },
+                                onFailure = { "Switch failed: ${it.message}" },
+                            )
+                        }
+                    },
                     onToggleCap = { id, cap, enabled ->
                         PhoneBridgeService.setCapability(id, cap, enabled) { res ->
                             res.onFailure { feedback = "Failed: ${it.message}" }
@@ -1977,6 +1987,7 @@ private fun DevicesTab(
     onPasteQr: () -> Unit,
     onPing: (String) -> Unit,
     onRevoke: (PeerInfo) -> Unit,
+    onSetActive: (PeerInfo) -> Unit,
     onToggleCap: (String, String, Boolean) -> Unit,
     onSyncContacts: () -> Unit,
 ) {
@@ -2023,10 +2034,28 @@ private fun DevicesTab(
                                 fontSize = 12.sp,
                                 color = BridgePalette.MutedInk,
                             )
+                            if (!peer.revoked) {
+                                Spacer(Modifier.height(3.dp))
+                                val statusText = when {
+                                    peer.active && peer.connected -> "Active · Connected (${peer.linkKind})"
+                                    peer.active -> "Active · Waiting for connection"
+                                    else -> "Standby · Disconnected"
+                                }
+                                Text(
+                                    statusText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (peer.active && peer.connected) BridgePalette.AccentBright else BridgePalette.MutedInk,
+                                )
+                            }
                         }
                         if (!peer.revoked) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SubtleButton("Ping") { onPing(peer.endpointId) }
+                                if (peer.active) {
+                                    SubtleButton("Ping") { onPing(peer.endpointId) }
+                                } else {
+                                    AccentButton("Connect") { onSetActive(peer) }
+                                }
                                 OutlinedButton(
                                     onClick = { onRevoke(peer) },
                                     shape = RoundedCornerShape(8.dp),
@@ -2046,7 +2075,7 @@ private fun DevicesTab(
                     }
                 }
 
-                if (!peer.revoked) {
+                if (!peer.revoked && peer.active) {
                     Spacer(Modifier.height(10.dp))
                     BridgeCard(padding = PaddingValues(0.dp)) {
                         CapabilityRow(

@@ -4,6 +4,13 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-16
+
+### Fixed
+- Enforce a single active laptop connection at a time on Android: pairing or switching via **Connect** in the **Devices** tab disconnects any other paired laptop and persists the selected laptop in `active_peer.txt`.
+- Fixed remote control (touchpad, keyboard, remote commands), file transfers, and media commands silently failing when 2+ laptops are paired (`resolve_peer(None)` now resolves to the active laptop).
+- Made Android `PhoneBridgeCore::start()` non-blocking on `iroh` relay discovery so offline Bluetooth RFCOMM starts immediately.
+
 ## [0.1.6] - 2026-12-16
 
 ### Fixed
