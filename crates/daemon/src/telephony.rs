@@ -316,25 +316,39 @@ impl InnerTelephony {
     }
 
     async fn refresh_from_dbus(&self) -> Result<()> {
-        let om = Proxy::new(
-            &self.dbus,
-            TELEPHONY_SERVICE,
-            TELEPHONY_ROOT,
-            "org.freedesktop.DBus.ObjectManager",
-        )
-        .await?;
-
-        let objs: ManagedObjects = match om.call("GetManagedObjects", &()).await {
-            Ok(v) => v,
-            Err(err) => {
-                let mut snap = self.snapshot.write().await;
-                snap.gateway_path = None;
-                snap.calls.clear();
-                snap.last_error = Some(err.to_string());
-                self.reconcile_calls(&[]).await;
-                return Ok(());
-            }
+        let call_fut = async {
+            let om = Proxy::new(
+                &self.dbus,
+                TELEPHONY_SERVICE,
+                TELEPHONY_ROOT,
+                "org.freedesktop.DBus.ObjectManager",
+            )
+            .await?;
+            om.call::<_, _, ManagedObjects>("GetManagedObjects", &())
+                .await
+                .map_err(anyhow::Error::from)
         };
+
+        let objs: ManagedObjects =
+            match tokio::time::timeout(Duration::from_secs(3), call_fut).await {
+                Ok(Ok(v)) => v,
+                Ok(Err(err)) => {
+                    let mut snap = self.snapshot.write().await;
+                    snap.gateway_path = None;
+                    snap.calls.clear();
+                    snap.last_error = Some(err.to_string());
+                    self.reconcile_calls(&[]).await;
+                    return Ok(());
+                }
+                Err(_) => {
+                    let mut snap = self.snapshot.write().await;
+                    snap.gateway_path = None;
+                    snap.calls.clear();
+                    snap.last_error = Some("org.pipewire.Telephony D-Bus call timed out".into());
+                    self.reconcile_calls(&[]).await;
+                    return Ok(());
+                }
+            };
 
         let mut gateway_path: Option<String> = None;
         let mut bluetooth_address: Option<String> = None;

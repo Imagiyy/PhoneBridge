@@ -4,6 +4,12 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-16
+
+### Fixed
+- Run all `phonectl doctor` subsystem checks concurrently with 3-second per-check timeouts (and 15-second CLI IPC timeout), preventing `phonectl doctor` from hanging on unresponsive D-Bus or PipeWire services.
+- Added 3-second D-Bus timeouts to `TelephonyManager::refresh_from_dbus` and `MediaAudioManager::fetch_phone_devices`, and released the peers write lock before closing a revoked link.
+
 ## [0.1.5] - 2026-12-16
 
 ### Fixed

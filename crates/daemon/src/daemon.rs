@@ -2101,10 +2101,11 @@ impl DaemonState {
             }
             IpcRequest::Unpair { endpoint_id } => match state.store.revoke(&endpoint_id) {
                 Ok(true) => {
-                    if let Ok(parsed) = endpoint_id.parse::<EndpointId>()
-                        && let Some(live) = state.peers.write().await.remove(&parsed)
-                    {
-                        live.link.close("revoked").await;
+                    if let Ok(parsed) = endpoint_id.parse::<EndpointId>() {
+                        let removed = state.peers.write().await.remove(&parsed);
+                        if let Some(live) = removed {
+                            live.link.close("revoked").await;
+                        }
                     }
                     IpcResponse::Ok {
                         message: format!("revoked {endpoint_id}"),

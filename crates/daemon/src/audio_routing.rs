@@ -155,17 +155,21 @@ impl InnerMediaRouter {
     }
 
     async fn fetch_phone_devices(&self) -> Result<Vec<PhoneBluezDevice>> {
-        let om = Proxy::new(
-            &self.dbus,
-            BLUEZ_SERVICE,
-            BLUEZ_ROOT,
-            "org.freedesktop.DBus.ObjectManager",
-        )
-        .await?;
-        let objs: ManagedObjects = om
-            .call("GetManagedObjects", &())
+        let call_fut = async {
+            let om = Proxy::new(
+                &self.dbus,
+                BLUEZ_SERVICE,
+                BLUEZ_ROOT,
+                "org.freedesktop.DBus.ObjectManager",
+            )
+            .await?;
+            om.call::<_, _, ManagedObjects>("GetManagedObjects", &())
+                .await
+                .context("org.bluez ObjectManager.GetManagedObjects failed")
+        };
+        let objs: ManagedObjects = tokio::time::timeout(Duration::from_secs(3), call_fut)
             .await
-            .context("org.bluez ObjectManager.GetManagedObjects failed")?;
+            .context("org.bluez ObjectManager.GetManagedObjects timed out")??;
 
         let mut active_a2dp_devices: Vec<String> = Vec::new();
         for ifaces in objs.values() {

@@ -151,23 +151,28 @@ fn default_socket_path() -> PathBuf {
 }
 
 async fn send_ipc(sock: &Path, req: &IpcRequest) -> Result<IpcResponse> {
-    let stream = UnixStream::connect(sock)
+    let io_fut = async {
+        let stream = UnixStream::connect(sock)
+            .await
+            .with_context(|| format!("failed to connect to phoned at {}", sock.display()))?;
+        let (read_half, mut write_half) = stream.into_split();
+
+        let mut payload = serde_json::to_string(req)?;
+        payload.push('\n');
+        write_half.write_all(payload.as_bytes()).await?;
+        write_half.flush().await?;
+
+        let mut reader = BufReader::new(read_half);
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).await?;
+        if n == 0 {
+            bail!("phoned closed IPC socket without response");
+        }
+        Ok::<IpcResponse, anyhow::Error>(serde_json::from_str(line.trim())?)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(15), io_fut)
         .await
-        .with_context(|| format!("failed to connect to phoned at {}", sock.display()))?;
-    let (read_half, mut write_half) = stream.into_split();
-
-    let mut payload = serde_json::to_string(req)?;
-    payload.push('\n');
-    write_half.write_all(payload.as_bytes()).await?;
-    write_half.flush().await?;
-
-    let mut reader = BufReader::new(read_half);
-    let mut line = String::new();
-    let n = reader.read_line(&mut line).await?;
-    if n == 0 {
-        bail!("phoned closed IPC socket without response");
-    }
-    Ok(serde_json::from_str(line.trim())?)
+        .with_context(|| format!("timed out waiting for phoned at {}", sock.display()))?
 }
 
 fn render_human(resp: IpcResponse) -> Result<()> {
