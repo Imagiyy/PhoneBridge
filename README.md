@@ -61,39 +61,84 @@
 
 ## Installation (Releases)
 
-Prebuilt **Desktop (Linux `x86_64`)** bundles and **Mobile (Android `arm64-v8a`)** APKs are published on the [GitHub Releases](https://github.com/Imagiyy/PhoneBridge/releases) page.
+Prebuilt **Desktop (Linux `x86_64` `.deb` & `.tar.gz`)** and **Mobile (Android `arm64-v8a` `.apk`)** releases are published on the [GitHub Releases](https://github.com/Imagiyy/PhoneBridge/releases/latest) page.
 
-### Desktop (Linux)
+> **GUI compatibility note:** `phonebridge-gui` uses GTK 4 and `libadwaita` (`Adw.AlertDialog`, requiring `libadwaita >= 1.5` — included on Ubuntu 24.04+, Debian 13+, Fedora 40+, Arch, and openSUSE Tumbleweed). `phoned` and `phonectl` have no GTK requirement.
 
-1. **Install runtime packages** (GTK 4, libadwaita, PyGObject, FUSE3, PipeWire, BlueZ):
+### Desktop: One-Line Pull & Install (Any Linux `x86_64` Distro)
+
+Downloads the latest release tarball from GitHub, verifies its SHA-256 checksum, installs `phoned`, `phonectl`, and `phonebridge-gui` into `~/.local/bin`, registers desktop icons, and enables `phoned.service`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
+```
+
+To install a specific version instead of `latest`, pass the tag:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.1
+```
+
+### Desktop: Ubuntu / Debian / Linux Mint / Pop!\_OS
+
+**Option A — `.deb` package (recommended on Ubuntu 24.04+ / Debian 13+):**
+
+```sh
+TAG=$(curl -fsSL https://api.github.com/repos/Imagiyy/PhoneBridge/releases/latest | sed -nE 's/.*"tag_name": *"([^"]+)".*/\1/p' | head -n1)
+VER="${TAG#v}"
+curl -fLO "https://github.com/Imagiyy/PhoneBridge/releases/download/${TAG}/phonebridge_${VER}_amd64.deb"
+sudo apt update
+sudo apt install -y "./phonebridge_${VER}_amd64.deb"
+systemctl --user enable --now phoned.service
+```
+
+**Option B — Tarball + `apt` runtime packages:**
+
+```sh
+sudo apt update
+sudo apt install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 fuse3 pipewire wireplumber bluez gnome-keyring
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
+```
+
+<details>
+<summary>Ubuntu / GNOME Wayland notes (clipboard &amp; remote input)</summary>
+
+- **Clipboard sync:** Uses `ext-data-control-v1` (GNOME 47+ / Ubuntu 25.04+, KDE Plasma 6.3+, Hyprland/Sway) or `zwlr_data_control_manager_v1`. GNOME 46 (Ubuntu 24.04 default) does not expose a Wayland data-control protocol natively.
+- **Remote input:** On GNOME/KDE (where `zwlr_virtual_pointer_v1` is absent), `phoned` falls back to `/dev/uinput`. Ensure your user can access `/dev/uinput` (for example via group `input` + a udev rule `KERNEL=="uinput", GROUP="input", MODE="0660"`).
+
+</details>
+
+### Desktop: Fedora / Nobara / Arch / openSUSE / Other Distros
+
+1. **Install runtime packages for your distro:**
 
    - **Fedora / Nobara:**
      ```sh
-     sudo dnf install gtk4 libadwaita python3-gobject fuse3 pipewire wireplumber bluez
+     sudo dnf install -y gtk4 libadwaita python3-gobject fuse3 pipewire wireplumber bluez
      ```
-   - **Ubuntu / Debian:**
+   - **Arch Linux / CachyOS / EndeavourOS / Manjaro:**
      ```sh
-     sudo apt install libgtk-4-1 libadwaita-1-0 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 fuse3 pipewire wireplumber bluez
+     sudo pacman -S --needed gtk4 libadwaita python-gobject fuse3 pipewire wireplumber bluez
      ```
-   - **Arch Linux:**
+   - **openSUSE Tumbleweed / Leap:**
      ```sh
-     sudo pacman -S gtk4 libadwaita python-gobject fuse3 pipewire wireplumber bluez
+     sudo zypper install -y gtk4 libadwaita-1-0 python3-gobject fuse3 pipewire wireplumber bluez
      ```
 
-2. **Download and install the desktop release:**
+2. **Pull and install the latest release:**
    ```sh
-   tar -xzf phonebridge-desktop-v*-linux-x86_64.tar.gz
-   cd phonebridge-desktop-v*-linux-x86_64
-   ./install.sh
+   curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash
    ```
-   This installs `phoned`, `phonectl`, and `phonebridge-gui` into `~/.local/bin`, registers the desktop entry and icons, and enables `phoned.service` as a systemd user service.
+   Or download `phonebridge-desktop-v*-linux-x86_64.tar.gz` manually from [Releases](https://github.com/Imagiyy/PhoneBridge/releases/latest), extract it, and run `./install.sh`.
 
-   Ensure `~/.local/bin` is on your `PATH` to invoke `phonectl` from a terminal. To uninstall later, run `./uninstall.sh` (or `./scripts/uninstall-desktop.sh` from a source checkout).
+   > Ensure `~/.local/bin` is on your `PATH` to run `phonectl` in a terminal. On Linux `aarch64` or other architectures, follow [Building from Source](#building-from-source).
+
+   To uninstall later, run `systemctl --user disable --now phoned.service` and `./scripts/uninstall-desktop.sh` (or `./uninstall.sh` inside the extracted tarball, or `sudo apt remove phonebridge` if installed via `.deb`).
 
 ### Mobile (Android)
 
 1. Requires **Android 10 (API 29) or newer** (`arm64-v8a`).
-2. Download `PhoneBridge-v*-android-arm64-v8a.apk` from [Releases](https://github.com/Imagiyy/PhoneBridge/releases) and install it on your phone.
+2. Download `PhoneBridge-v*-android-arm64-v8a.apk` directly from the [GitHub Releases](https://github.com/Imagiyy/PhoneBridge/releases/latest) page on your phone (or via `gh release download -R Imagiyy/PhoneBridge -p '*.apk'`) and install it.
 3. Open **PhoneBridge** and grant permissions for the features you enable (Camera for QR pairing, Notifications, Contacts/SMS, Media/Photos, Bluetooth Nearby Devices).
 4. **Xiaomi / HyperOS / MIUI users:**
    - Enable **Notification access** for *PhoneBridge Notifications* in Android Settings.

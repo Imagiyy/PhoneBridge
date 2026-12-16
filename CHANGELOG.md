@@ -4,6 +4,13 @@ All notable changes to PhoneBridge are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-16
+
+### Added
+- Debian/Ubuntu `.deb` release packaging (`scripts/package-deb.sh`) built on `ubuntu-22.04` for broader glibc compatibility across Ubuntu 24.04+, Debian 13+, Fedora, Arch, and openSUSE.
+- One-line release downloader and installer (`scripts/install-release.sh`) that fetches the latest desktop tarball from GitHub Releases, verifies its SHA-256 checksum, installs binaries/service/icons, and checks distro runtime packages.
+- Expanded `README.md` download and installation guides for Ubuntu/Debian, Fedora, Arch, openSUSE, and other Linux distributions.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
