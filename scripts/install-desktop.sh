@@ -23,6 +23,7 @@ install -d "${data_dir}/applications"
 # Use an absolute Exec path: graphical launchers often do not have ~/.local/bin on PATH.
 sed "s|^Exec=phonebridge-gui$|Exec=${bin_dir}/phonebridge-gui|" \
     "${repo}/desktop/phonebridge.desktop" > "${data_dir}/applications/phonebridge.desktop"
+find "${data_dir}/icons/hicolor" -type f -name 'phonebridge.png' -delete 2>/dev/null || true
 (cd "${repo}/desktop/icons" && find hicolor -type f) | while read -r icon; do
     install -D -m 0644 "${repo}/desktop/icons/${icon}" "${data_dir}/icons/${icon}"
 done

@@ -73,6 +73,10 @@ fi
 rm -f "${tmp_desktop}"
 
 icons_changed=0
+if find "${data_dir}/icons/hicolor" -type f -name 'phonebridge.png' 2>/dev/null | grep -q .; then
+    find "${data_dir}/icons/hicolor" -type f -name 'phonebridge.png' -delete 2>/dev/null || true
+    icons_changed=1
+fi
 while IFS= read -r icon; do
     if install_if_changed 0644 "${bundle}/desktop/icons/${icon}" "${data_dir}/icons/${icon}"; then
         icons_changed=1

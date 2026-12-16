@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="desktop/icons/hicolor/256x256/apps/phonebridge.png" alt="PhoneBridge icon" width="128">
+  <img src="desktop/icons/hicolor/scalable/apps/phonebridge.svg" alt="PhoneBridge icon" width="128">
 </p>
 
 <h1 align="center">PhoneBridge</h1>
@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/in
 To install a specific version instead of `latest`, or force a reinstall:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.2
+curl -fsSL https://raw.githubusercontent.com/Imagiyy/PhoneBridge/main/scripts/install-release.sh | bash -s -- v0.1.3
 ```
 
 ### Desktop: Ubuntu / Debian / Linux Mint / Pop!\_OS
